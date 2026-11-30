@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiFinancialAssistantService
@@ -38,6 +39,7 @@ import com.example.domain.ProductionVarianceSummary
 import com.example.domain.ProjectFinancialSummary
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,10 +49,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface DataLoadState<out T> {
     data object Loading : DataLoadState<Nothing>
@@ -65,6 +69,7 @@ data class AiChatMessage(
     val timestampMillis: Long = System.currentTimeMillis()
 )
 
+@Immutable
 data class FinanceDashboardBundle(
     val accounts: List<FinancialAccount> = emptyList(),
     val assets: List<AssetRecord> = emptyList(),
@@ -79,46 +84,83 @@ data class FinanceDashboardBundle(
     val cateringCostings: List<CateringCosting> = emptyList(),
     val exportCostings: List<ExportCosting> = emptyList(),
     val auditLogs: List<AuditLog> = emptyList(),
-    val settings: UserSettings = UserSettings()
-) {
-    val isCompletelyEmpty: Boolean
-        get() = accounts.isEmpty() && assets.isEmpty() && liabilities.isEmpty() &&
-            transactions.isEmpty() && contacts.isEmpty() && projects.isEmpty()
+    val settings: UserSettings = UserSettings(),
+    val isCompletelyEmpty: Boolean = true,
+    val overview: CombinedFinancialOverview = FinancialEngine.computeCombinedOverview(
+        emptyList(), emptyList(), emptyList(), emptyList()
+    ),
+    val projectSummaries: List<ProjectFinancialSummary> = emptyList(),
+    val prioritizedDebts: List<DebtPriorityItem> = emptyList(),
+    val restructuringPlans: List<DebtRestructuringPlan> = emptyList(),
+    val productionVariances: List<ProductionVarianceSummary> = emptyList(),
+    val alerts: List<FinanceAlert> = emptyList()
+)
 
-    val overview: CombinedFinancialOverview
-        get() = FinancialEngine.computeCombinedOverview(accounts, assets, liabilities, transactions)
+private fun buildPrecomputedBundle(
+    accounts: List<FinancialAccount>,
+    assets: List<AssetRecord>,
+    liabilities: List<LiabilityRecord>,
+    contacts: List<ContactRecord>,
+    projects: List<ProjectRecord>,
+    transactions: List<TransactionRecord>,
+    inventoryItems: List<InventoryItem>,
+    stockMovements: List<StockMovement>,
+    recipes: List<RecipeRecord>,
+    productionRuns: List<ProductionRun>,
+    cateringCostings: List<CateringCosting>,
+    exportCostings: List<ExportCosting>,
+    auditLogs: List<AuditLog>,
+    settings: UserSettings
+): FinanceDashboardBundle {
+    val overview = FinancialEngine.computeCombinedOverview(accounts, assets, liabilities, transactions)
+    val projectSummaries = FinancialEngine.computeProjectSummaries(projects, transactions)
+    val prioritizedDebts = FinancialEngine.prioritizeDebts(liabilities)
+    val expectedReceivables = projectSummaries.sumOf { it.remainingReceivableMinor } +
+        contacts.filter { it.remainingBalanceMinor > 0L }.sumOf { it.remainingBalanceMinor }
+    val restructuringPlans = FinancialEngine.generateRestructuringPlans(
+        prioritizedDebts = prioritizedDebts,
+        availableCashMinor = overview.totalCashAvailableMinor,
+        expectedIncomingCollectionsMinor = expectedReceivables
+    )
+    val productionVariances = FinancialEngine.calculateProductionVariances(
+        productionRuns, settings.wasteAlertPercentBps
+    )
+    val alerts = FinancialEngine.generateAlerts(
+        accounts = accounts,
+        liabilities = liabilities,
+        projects = projects,
+        transactions = transactions,
+        inventoryItems = inventoryItems,
+        productionRuns = productionRuns,
+        contacts = contacts,
+        settings = settings
+    )
+    val isCompletelyEmpty = accounts.isEmpty() && assets.isEmpty() && liabilities.isEmpty() &&
+        transactions.isEmpty() && contacts.isEmpty() && projects.isEmpty()
 
-    val projectSummaries: List<ProjectFinancialSummary>
-        get() = FinancialEngine.computeProjectSummaries(projects, transactions)
-
-    val prioritizedDebts: List<DebtPriorityItem>
-        get() = FinancialEngine.prioritizeDebts(liabilities)
-
-    val restructuringPlans: List<DebtRestructuringPlan>
-        get() {
-            val expectedReceivables = projectSummaries.sumOf { it.remainingReceivableMinor } +
-                contacts.filter { it.remainingBalanceMinor > 0L }.sumOf { it.remainingBalanceMinor }
-            return FinancialEngine.generateRestructuringPlans(
-                prioritizedDebts = prioritizedDebts,
-                availableCashMinor = overview.totalCashAvailableMinor,
-                expectedIncomingCollectionsMinor = expectedReceivables
-            )
-        }
-
-    val productionVariances: List<ProductionVarianceSummary>
-        get() = FinancialEngine.calculateProductionVariances(productionRuns, settings.wasteAlertPercentBps)
-
-    val alerts: List<FinanceAlert>
-        get() = FinancialEngine.generateAlerts(
-            accounts = accounts,
-            liabilities = liabilities,
-            projects = projects,
-            transactions = transactions,
-            inventoryItems = inventoryItems,
-            productionRuns = productionRuns,
-            contacts = contacts,
-            settings = settings
-        )
+    return FinanceDashboardBundle(
+        accounts = accounts,
+        assets = assets,
+        liabilities = liabilities,
+        contacts = contacts,
+        projects = projects,
+        transactions = transactions,
+        inventoryItems = inventoryItems,
+        stockMovements = stockMovements,
+        recipes = recipes,
+        productionRuns = productionRuns,
+        cateringCostings = cateringCostings,
+        exportCostings = exportCostings,
+        auditLogs = auditLogs,
+        settings = settings,
+        isCompletelyEmpty = isCompletelyEmpty,
+        overview = overview,
+        projectSummaries = projectSummaries,
+        prioritizedDebts = prioritizedDebts,
+        restructuringPlans = restructuringPlans,
+        productionVariances = productionVariances,
+        alerts = alerts
+    )
 }
 
 class FinanceViewModel(
@@ -226,7 +268,7 @@ class FinanceViewModel(
         opsFlow,
         metaFlow
     ) { core, ops, meta ->
-        val bundle = FinanceDashboardBundle(
+        val bundle = buildPrecomputedBundle(
             accounts = core.a.sortedBy { it.name },
             assets = core.b.sortedByDescending { it.valuationDateMillis },
             liabilities = core.c.sortedBy { it.dueDateMillis },
@@ -243,7 +285,7 @@ class FinanceViewModel(
             settings = meta.d
         )
         DataLoadState.Ready(bundle) as DataLoadState<FinanceDashboardBundle>
-    }.catch { error ->
+    }.flowOn(Dispatchers.Default).catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
@@ -392,87 +434,89 @@ class FinanceViewModel(
 
     fun exportBackupToUri(context: Context, uri: Uri, bundle: FinanceDashboardBundle) {
         viewModelScope.launch {
-            val json = BackupExportService.buildBackupJson(
-                BackupSnapshot(
-                    accounts = bundle.accounts,
-                    assets = bundle.assets,
-                    liabilities = bundle.liabilities,
-                    contacts = bundle.contacts,
-                    projects = bundle.projects,
-                    transactions = bundle.transactions,
-                    inventoryItems = bundle.inventoryItems,
-                    recipes = bundle.recipes,
-                    cateringCostings = bundle.cateringCostings,
-                    exportCostings = bundle.exportCostings
+            val result = withContext(Dispatchers.IO) {
+                val json = BackupExportService.buildBackupJson(
+                    BackupSnapshot(
+                        accounts = bundle.accounts,
+                        assets = bundle.assets,
+                        liabilities = bundle.liabilities,
+                        contacts = bundle.contacts,
+                        projects = bundle.projects,
+                        transactions = bundle.transactions,
+                        inventoryItems = bundle.inventoryItems,
+                        recipes = bundle.recipes,
+                        cateringCostings = bundle.cateringCostings,
+                        exportCostings = bundle.exportCostings
+                    )
                 )
-            )
-            BackupExportService.writeTextToUri(context, uri, json)
-                .onSuccess {
-                    repository.logAudit(AuditAction.EXPORT, "SystemBackup", "json", "تصدير نسخة احتياطية كاملة JSON")
-                    _feedbackMessage.value = "تم حفظ النسخة الاحتياطية بنجاح"
-                }
-                .onFailure {
-                    _feedbackMessage.value = it.localizedMessage ?: "فشل حفظ النسخة الاحتياطية"
-                }
+                BackupExportService.writeTextToUri(context, uri, json)
+            }
+            result.onSuccess {
+                repository.logAudit(AuditAction.EXPORT, "SystemBackup", "json", "تصدير نسخة احتياطية كاملة JSON")
+                _feedbackMessage.value = "تم حفظ النسخة الاحتياطية بنجاح"
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "فشل حفظ النسخة الاحتياطية"
+            }
         }
     }
 
     fun restoreBackupFromUri(context: Context, uri: Uri) {
         viewModelScope.launch {
-            BackupExportService.readTextFromUri(context, uri)
-                .onSuccess { text ->
-                    try {
-                        val snap = BackupExportService.parseBackupJson(text)
-                        repository.restoreFromBackupPayload(
-                            accounts = snap.accounts,
-                            assets = snap.assets,
-                            liabilities = snap.liabilities,
-                            contacts = snap.contacts,
-                            projects = snap.projects,
-                            transactions = snap.transactions,
-                            inventoryItems = snap.inventoryItems,
-                            recipes = snap.recipes,
-                            cateringCostings = snap.cateringCostings,
-                            exportCostings = snap.exportCostings
-                        ).onSuccess { count ->
-                            _feedbackMessage.value = "تمت استعادة $count سجل بنجاح"
-                        }.onFailure { err ->
-                            _feedbackMessage.value = err.localizedMessage ?: "تعذر استعادة النسخة"
-                        }
-                    } catch (e: Exception) {
-                        _feedbackMessage.value = "ملف النسخة الاحتياطية غير صالح: ${e.localizedMessage}"
+            val readRes = withContext(Dispatchers.IO) { BackupExportService.readTextFromUri(context, uri) }
+            readRes.onSuccess { text ->
+                try {
+                    val snap = withContext(Dispatchers.Default) { BackupExportService.parseBackupJson(text) }
+                    repository.restoreFromBackupPayload(
+                        accounts = snap.accounts,
+                        assets = snap.assets,
+                        liabilities = snap.liabilities,
+                        contacts = snap.contacts,
+                        projects = snap.projects,
+                        transactions = snap.transactions,
+                        inventoryItems = snap.inventoryItems,
+                        recipes = snap.recipes,
+                        cateringCostings = snap.cateringCostings,
+                        exportCostings = snap.exportCostings
+                    ).onSuccess { count ->
+                        _feedbackMessage.value = "تمت استعادة $count سجل بنجاح"
+                    }.onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "تعذر استعادة النسخة"
                     }
+                } catch (e: Exception) {
+                    _feedbackMessage.value = "ملف النسخة الاحتياطية غير صالح: ${e.localizedMessage}"
                 }
-                .onFailure {
-                    _feedbackMessage.value = it.localizedMessage ?: "تعذر قراءة الملف"
-                }
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "تعذر قراءة الملف"
+            }
         }
     }
 
     fun exportCsvToUri(context: Context, uri: Uri, transactions: List<TransactionRecord>) {
         viewModelScope.launch {
-            val csv = BackupExportService.buildTransactionsCsv(transactions)
-            BackupExportService.writeTextToUri(context, uri, csv)
-                .onSuccess {
-                    repository.logAudit(AuditAction.EXPORT, "CSV", "transactions", "تصدير ${transactions.size} معاملة إلى Excel CSV")
-                    _feedbackMessage.value = "تم تصدير ملف Excel (CSV) بنجاح"
-                }
-                .onFailure {
-                    _feedbackMessage.value = it.localizedMessage ?: "تعذر تصدير ملف CSV"
-                }
+            val res = withContext(Dispatchers.IO) {
+                val csv = BackupExportService.buildTransactionsCsv(transactions)
+                BackupExportService.writeTextToUri(context, uri, csv)
+            }
+            res.onSuccess {
+                repository.logAudit(AuditAction.EXPORT, "CSV", "transactions", "تصدير ${transactions.size} معاملة إلى Excel CSV")
+                _feedbackMessage.value = "تم تصدير ملف Excel (CSV) بنجاح"
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "تعذر تصدير ملف CSV"
+            }
         }
     }
 
     fun exportPdfReportToUri(context: Context, uri: Uri, title: String, lines: List<String>) {
         viewModelScope.launch {
-            BackupExportService.generateFinancialReportPdf(context, uri, title, lines)
-                .onSuccess {
-                    repository.logAudit(AuditAction.EXPORT, "PDF", title, "تصدير تقرير PDF: $title")
-                    _feedbackMessage.value = "تم حفظ تقرير PDF بنجاح"
-                }
-                .onFailure {
-                    _feedbackMessage.value = it.localizedMessage ?: "تعذر إنشاء تقرير PDF"
-                }
+            val res = withContext(Dispatchers.IO) {
+                BackupExportService.generateFinancialReportPdf(context, uri, title, lines)
+            }
+            res.onSuccess {
+                repository.logAudit(AuditAction.EXPORT, "PDF", title, "تصدير تقرير PDF: $title")
+                _feedbackMessage.value = "تم حفظ تقرير PDF بنجاح"
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "تعذر إنشاء تقرير PDF"
+            }
         }
     }
 

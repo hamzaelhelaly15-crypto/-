@@ -51,6 +51,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -236,7 +237,7 @@ class FinancialRepository(
                 Log.w(TAG, "Skipping unreadable local record ${row.collectionName}/${row.docId}: ${err.message}")
             }.getOrNull()
         }
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeAccounts(uid: String): Flow<List<FinancialAccount>> =
         observeLocalCollection(uid, CollectionNames.ACCOUNTS, LocalJsonCodec::decodeAccount)

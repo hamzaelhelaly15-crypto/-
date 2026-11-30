@@ -4,8 +4,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
@@ -40,7 +43,6 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrecisionManufacturing
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Work
@@ -77,10 +79,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,7 +102,10 @@ import com.example.data.model.FinancialScope
 import com.example.data.repository.FinancialRepository
 import com.example.data.sync.ConnectivityObserver
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.CrispCompanyLogo
 import com.example.ui.components.SyncStatusBadge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AlertsScreen
 import com.example.ui.screens.ContactsScreen
@@ -133,7 +136,7 @@ private enum class TopDestination(
     val icon: ImageVector
 ) {
     DASHBOARD("dashboard", "الرئيسية", Icons.Default.Dashboard),
-    TRANSACTIONS("transactions", "المعاملات", Icons.Default.ReceiptLong),
+    TRANSACTIONS("transactions", "المعاملات", Icons.AutoMirrored.Filled.ReceiptLong),
     DEBTS("debts", "الالتزامات", Icons.Default.AccountBalance),
     COST_CONTROL("cost_control", "التكاليف", Icons.Default.PrecisionManufacturing),
     SECTIONS("sections", "الأقسام", Icons.Default.Apps)
@@ -176,82 +179,49 @@ class MainActivity : ComponentActivity() {
                     onDispose { connectivityObserver.unregister() }
                 }
 
-                var isBootstrapping by remember { mutableStateOf(true) }
-                var activeSession by remember { mutableStateOf<OwnerSession?>(null) }
+                var activeSession by remember { mutableStateOf(ownerAuthManager.loadCachedSession()) }
                 var gateOutcome by remember { mutableStateOf<OwnerAuthOutcome?>(null) }
 
                 LaunchedEffect(Unit) {
-                    val cached = ownerAuthManager.loadCachedSession()
-                    if (cached != null && cached.emailVerified && !cached.mustChangePassword) {
-                        // Immediate local start (offline or before network check completes)
-                        activeSession = cached
-                        isBootstrapping = false
-                        if (isOnline) {
-                            val verifiedOutcome = ownerAuthManager.resolveInitialSession(isOnline = true)
-                            if (verifiedOutcome is OwnerAuthOutcome.RejectedNotOwner ||
-                                verifiedOutcome is OwnerAuthOutcome.NeedsEmailVerification ||
-                                verifiedOutcome is OwnerAuthOutcome.NeedsPasswordChange
-                            ) {
+                    if (isOnline) {
+                        val verifiedOutcome = withContext(Dispatchers.IO) {
+                            ownerAuthManager.resolveInitialSession(isOnline = true)
+                        }
+                        when (verifiedOutcome) {
+                            is OwnerAuthOutcome.RejectedNotOwner -> {
                                 activeSession = null
                                 gateOutcome = verifiedOutcome
-                            } else if (verifiedOutcome is OwnerAuthOutcome.Verified) {
+                            }
+                            is OwnerAuthOutcome.Verified -> {
                                 activeSession = verifiedOutcome.session
                             }
+                            else -> {}
                         }
-                    } else {
-                        val initialOutcome = ownerAuthManager.resolveInitialSession(isOnline = isOnline)
-                        when (initialOutcome) {
-                            is OwnerAuthOutcome.Verified -> activeSession = initialOutcome.session
-                            else -> gateOutcome = initialOutcome
-                        }
-                        isBootstrapping = false
                     }
                 }
 
-                when {
-                    isBootstrapping -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_company_logo),
-                                    contentDescription = "شعار الشركة الوطنية اللوجستية",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(92.dp)
-                                )
-                                CircularProgressIndicator(color = RoyalPurple)
-                                Text("جاري تهيئة الخزينة المشفرة...", style = MaterialTheme.typography.bodyMedium)
-                            }
+                if (activeSession == null) {
+                    AuthScreen(
+                        ownerAuthManager = ownerAuthManager,
+                        isOnline = isOnline,
+                        initialOutcome = gateOutcome,
+                        onAuthenticated = { session ->
+                            gateOutcome = null
+                            activeSession = session
                         }
-                    }
-
-                    activeSession == null -> {
-                        AuthScreen(
+                    )
+                } else {
+                    val session = activeSession!!
+                    key(session.uid) {
+                        AuthenticatedFinanceApp(
+                            session = session,
+                            connectivityObserver = connectivityObserver,
                             ownerAuthManager = ownerAuthManager,
-                            isOnline = isOnline,
-                            initialOutcome = gateOutcome,
-                            onAuthenticated = { session ->
+                            onSignedOut = {
+                                activeSession = null
                                 gateOutcome = null
-                                activeSession = session
                             }
                         )
-                    }
-
-                    else -> {
-                        val session = activeSession!!
-                        key(session.uid) {
-                            AuthenticatedFinanceApp(
-                                session = session,
-                                connectivityObserver = connectivityObserver,
-                                ownerAuthManager = ownerAuthManager,
-                                onSignedOut = {
-                                    activeSession = null
-                                    gateOutcome = null
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -381,12 +351,7 @@ private fun AuthenticatedFinanceApp(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     if (isTopLevel) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.ic_company_logo),
-                                            contentDescription = "شعار الشركة",
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.size(30.dp)
-                                        )
+                                        CrispCompanyLogo(size = 32.dp)
                                     }
                                     Text(
                                         text = pageTitle,
@@ -530,7 +495,11 @@ private fun AuthenticatedFinanceApp(
                         is DataLoadState.Ready -> {
                             NavHost(
                                 navController = navController,
-                                startDestination = AppRoutes.DASHBOARD
+                                startDestination = AppRoutes.DASHBOARD,
+                                enterTransition = { fadeIn(animationSpec = tween(90)) },
+                                exitTransition = { fadeOut(animationSpec = tween(70)) },
+                                popEnterTransition = { fadeIn(animationSpec = tween(90)) },
+                                popExitTransition = { fadeOut(animationSpec = tween(70)) }
                             ) {
                                 composable(AppRoutes.DASHBOARD) {
                                     DashboardScreen(

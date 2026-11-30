@@ -1,5 +1,6 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
 import com.example.core.MeasurementUnit
 import com.example.core.MoneyMath
 import com.example.core.UnitConverter
@@ -29,6 +30,7 @@ import java.math.RoundingMode
 import kotlin.math.max
 import kotlin.math.min
 
+@Immutable
 data class ScopeFinancialSummary(
     val cashAvailableMinor: Long = 0L,
     val nonCashAssetsMinor: Long = 0L,
@@ -40,6 +42,7 @@ data class ScopeFinancialSummary(
     val netOperationalProfitMinor: Long = 0L
 )
 
+@Immutable
 data class CombinedFinancialOverview(
     val personal: ScopeFinancialSummary,
     val company: ScopeFinancialSummary,
@@ -55,6 +58,7 @@ data class CombinedFinancialOverview(
     val netOwnerEquityPositionMinor: Long
 )
 
+@Immutable
 data class ProjectFinancialSummary(
     val project: ProjectRecord,
     val inflowsMinor: Long,
@@ -67,6 +71,7 @@ data class ProjectFinancialSummary(
     val budgetUtilizationBps: Long
 )
 
+@Immutable
 data class DebtPriorityItem(
     val liability: LiabilityRecord,
     val priorityScore: Int,
@@ -75,6 +80,7 @@ data class DebtPriorityItem(
     val priorityReasonAr: String
 )
 
+@Immutable
 data class DebtPlanAllocation(
     val liabilityId: String,
     val title: String,
@@ -84,6 +90,7 @@ data class DebtPlanAllocation(
     val noteAr: String
 )
 
+@Immutable
 data class DebtRestructuringPlan(
     val id: String,
     val titleAr: String,
@@ -95,6 +102,7 @@ data class DebtRestructuringPlan(
     val allocations: List<DebtPlanAllocation>
 )
 
+@Immutable
 data class RecipeCostBreakdown(
     val ingredientsCostMinor: Long,
     val packagingCostMinor: Long,
@@ -111,6 +119,7 @@ data class RecipeCostBreakdown(
     val effectiveYieldRatio: BigDecimal
 )
 
+@Immutable
 data class ProductionVarianceSummary(
     val run: ProductionRun,
     val varianceMinor: Long,

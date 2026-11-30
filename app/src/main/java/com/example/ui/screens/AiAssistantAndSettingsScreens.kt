@@ -143,7 +143,7 @@ fun AiAssistantScreen(
         engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.let { tts ->
-                    val arEg = Locale("ar", "EG")
+                    val arEg = Locale.forLanguageTag("ar-EG")
                     tts.language = arEg
                     val arabicVoices = tts.voices?.filter { it.locale.language == "ar" }.orEmpty()
                     val preferredMale = arabicVoices.firstOrNull { v ->
@@ -829,6 +829,28 @@ fun SettingsAndBackupScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (ownerSession.authProvider == OwnerAuthProvider.PASSWORD) {
+                        if (!ownerSession.emailVerified) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val res = ownerAuthManager.refreshVerificationAndContinue()
+                                        if (res is com.example.data.auth.OwnerAuthOutcome.Verified && res.session.emailVerified) {
+                                            viewModel.postMessage("تم تأكيد البريد وتفعيل المزامنة السحابية")
+                                            viewModel.triggerManualSync()
+                                        } else {
+                                            ownerAuthManager.resendVerificationEmail()
+                                                .onSuccess { viewModel.postMessage("تم إرسال رابط التفعيل لبريدك الإلكتروني") }
+                                                .onFailure { viewModel.postMessage(it.localizedMessage ?: "تعذر الإرسال") }
+                                        }
+                                    }
+                                },
+                                enabled = syncStatus.isOnline,
+                                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("تأكيد تفعيل البريد لتشغيل المزامنة السحابية")
+                            }
+                        }
                         OutlinedButton(
                             onClick = { showChangePasswordDialog = true },
                             enabled = syncStatus.isOnline,

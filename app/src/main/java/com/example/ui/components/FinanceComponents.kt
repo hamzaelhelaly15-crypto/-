@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,11 +57,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.MoneyMath
 import com.example.data.sync.SyncStatusSummary
 import com.example.data.sync.SyncVisualState
@@ -76,6 +83,22 @@ import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import kotlin.math.max
+
+@Composable
+fun CrispCompanyLogo(
+    size: Dp,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "شعار الشركة الوطنية اللوجستية"
+) {
+    val logoBitmap = ImageBitmap.imageResource(id = R.drawable.ic_company_logo)
+    Image(
+        bitmap = logoBitmap,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        filterQuality = FilterQuality.High,
+        modifier = modifier.size(size)
+    )
+}
 
 @Composable
 fun SyncStatusBadge(

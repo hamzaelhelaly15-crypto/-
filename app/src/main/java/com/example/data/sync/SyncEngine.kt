@@ -13,11 +13,14 @@ import com.example.data.model.AuditAction
 import com.example.data.model.AuditLog
 import com.example.data.security.CryptoBox
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class SyncVisualState(val arabicLabel: String) {
@@ -28,6 +31,7 @@ enum class SyncVisualState(val arabicLabel: String) {
     FAILED("فشلت المزامنة")
 }
 
+@androidx.compose.runtime.Immutable
 data class SyncStatusSummary(
     val isOnline: Boolean = false,
     val pendingCount: Int = 0,
@@ -74,18 +78,19 @@ class SyncEngine(
             lastSyncedAtMillis = meta.first,
             lastError = meta.second
         )
-    }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Flushes all local outbox operations FIFO to cloud transport, then pulls remote updates
      * safely without overwriting unsynced local changes or deleting failed items.
      */
-    suspend fun syncNow(uid: String, ownerEmail: String = "owner"): Result<Int> = syncMutex.withLock {
+    suspend fun syncNow(uid: String, ownerEmail: String = "owner"): Result<Int> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
         if (!networkProvider.isOnline.value) {
-            return Result.failure(IllegalStateException("لا يوجد اتصال بالإنترنت حالياً. البيانات محفوظة ومشفرة محلياً."))
+            return@withLock Result.failure(IllegalStateException("لا يوجد اتصال بالإنترنت حالياً. البيانات محفوظة ومشفرة محلياً."))
         }
         if (!transport.isAuthenticatedAndVerifiedFor(uid)) {
-            return Result.failure(IllegalStateException("يتطلب التزامن اتصالاً موثقاً بحساب المالك."))
+            return@withLock Result.failure(IllegalStateException("يتطلب التزامن اتصالاً موثقاً بحساب المالك."))
         }
 
         _isSyncing.value = true
@@ -189,6 +194,7 @@ class SyncEngine(
             }
         } finally {
             _isSyncing.value = false
+        }
         }
     }
 

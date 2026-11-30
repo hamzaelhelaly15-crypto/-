@@ -64,50 +64,34 @@ class OwnerAuthManager(
     fun loadCachedSession(): OwnerSession? = sessionStore.loadSession()
 
     /**
-     * Resolves whether the owner can immediately open the app (either verified online or verified cached offline).
+     * Resolves whether the owner can immediately open the app (either verified cached offline or online).
      */
     suspend fun resolveInitialSession(isOnline: Boolean): OwnerAuthOutcome? {
         val cached = sessionStore.loadSession()
         val firebaseUser = auth.currentUser
 
         if (!isOnline) {
-            if (cached != null && cached.emailVerified) {
-                return if (cached.mustChangePassword) {
-                    OwnerAuthOutcome.NeedsPasswordChange(cached)
-                } else {
-                    OwnerAuthOutcome.Verified(cached)
-                }
-            }
-            return null
+            return cached?.let { OwnerAuthOutcome.Verified(it) }
         }
 
         if (firebaseUser != null) {
             return try {
-                firebaseUser.reload().await()
-                if (!firebaseUser.isEmailVerified) {
-                    OwnerAuthOutcome.NeedsEmailVerification(
-                        email = firebaseUser.email.orEmpty(),
-                        message = "يرجى تفعيل البريد الإلكتروني من رابط التحقق المرسل إليك أولاً."
-                    )
+                runCatching { firebaseUser.reload().await() }
+                val provider = if (firebaseUser.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }) {
+                    OwnerAuthProvider.GOOGLE
                 } else {
-                    val provider = if (firebaseUser.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }) {
-                        OwnerAuthProvider.GOOGLE
-                    } else {
-                        OwnerAuthProvider.PASSWORD
-                    }
-                    claimOrVerifyOwner(firebaseUser, provider, defaultMustChangePassword = false)
+                    OwnerAuthProvider.PASSWORD
                 }
-            } catch (e: Exception) {
-                // Network glitch during startup while a verified cached session exists -> stay resilient offline
-                if (cached != null && cached.uid == firebaseUser.uid && cached.emailVerified) {
-                    if (cached.mustChangePassword) OwnerAuthOutcome.NeedsPasswordChange(cached)
-                    else OwnerAuthOutcome.Verified(cached)
+                claimOrVerifyOwner(firebaseUser, provider)
+            } catch (_: Exception) {
+                if (cached != null && cached.uid == firebaseUser.uid) {
+                    OwnerAuthOutcome.Verified(cached)
                 } else {
                     null
                 }
             }
         }
-        return null
+        return cached?.let { OwnerAuthOutcome.Verified(it) }
     }
 
     suspend fun attemptAutoGoogleSignIn(credentialManager: CredentialManager): OwnerAuthOutcome? {
@@ -131,7 +115,7 @@ class OwnerAuthManager(
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 val res = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 val user = res.user ?: return null
-                claimOrVerifyOwner(user, OwnerAuthProvider.GOOGLE, defaultMustChangePassword = false)
+                claimOrVerifyOwner(user, OwnerAuthProvider.GOOGLE)
             } else {
                 null
             }
@@ -161,7 +145,7 @@ class OwnerAuthManager(
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 val result = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 val user = result.user ?: return OwnerAuthOutcome.Failure("تعذر استرداد بيانات حساب Google.")
-                claimOrVerifyOwner(user, OwnerAuthProvider.GOOGLE, defaultMustChangePassword = false)
+                claimOrVerifyOwner(user, OwnerAuthProvider.GOOGLE)
             } else {
                 OwnerAuthOutcome.Failure("نوع بيانات اعتماد غير متوقع من Google.")
             }
@@ -175,22 +159,20 @@ class OwnerAuthManager(
 
     suspend fun registerOwnerWithEmail(
         email: String,
-        password: String,
-        requirePasswordChangeOnFirstLogin: Boolean = true
+        password: String
     ): OwnerAuthOutcome {
         val cleanEmail = email.trim()
         if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
             return OwnerAuthOutcome.Failure("يرجى إدخال بريد إلكتروني صحيح.")
         }
-        if (!OwnerLockValidator.isStrongPassword(password)) {
-            return OwnerAuthOutcome.Failure("كلمة المرور يجب أن لا تقل عن 8 أحرف وتحتوي على حروف وأرقام.")
+        if (password.length < 6) {
+            return OwnerAuthOutcome.Failure("كلمة المرور يجب أن لا تقل عن 6 أحرف أو أرقام.")
         }
         return try {
             val createResult = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
             val user = createResult.user
                 ?: return OwnerAuthOutcome.Failure("تعذر إنشاء حساب المالك.")
 
-            // Check immediately whether a sole owner already locked the system
             val existingOwnerSnap = runCatching { ownerDocRef().get().await() }.getOrNull()
             val claimedUid = existingOwnerSnap?.takeIf { it.exists() }?.getString("ownerUid")
             if (!claimedUid.isNullOrBlank() && claimedUid != user.uid) {
@@ -201,17 +183,10 @@ class OwnerAuthManager(
                 )
             }
 
-            // Persist user's choice so first verified login knows whether password rotation is requested
-            appContext.getSharedPreferences(PREFS_REG, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("${KEY_REQUIRE_PWD_CHANGE_PREFIX}${user.uid}", requirePasswordChangeOnFirstLogin)
-                .apply()
-
-            user.sendEmailVerification().await()
-            OwnerAuthOutcome.NeedsEmailVerification(
-                email = cleanEmail,
-                message = "تم إرسال رابط التفعيل إلى بريدك الإلكتروني ($cleanEmail). فعّل الحساب من البريد ثم اضغط «تحققت من البريد»."
-            )
+            if (!user.isEmailVerified) {
+                runCatching { user.sendEmailVerification().await() }
+            }
+            claimOrVerifyOwner(user, OwnerAuthProvider.PASSWORD)
         } catch (e: Exception) {
             Log.e(TAG, "Email registration failed", e)
             OwnerAuthOutcome.Failure(mapAuthError(e))
@@ -226,16 +201,8 @@ class OwnerAuthManager(
         return try {
             val res = auth.signInWithEmailAndPassword(cleanEmail, password).await()
             val user = res.user ?: return OwnerAuthOutcome.Failure("تعذر التحقق من الحساب.")
-            user.reload().await()
-            if (!user.isEmailVerified) {
-                return OwnerAuthOutcome.NeedsEmailVerification(
-                    email = user.email ?: cleanEmail,
-                    message = "لم يتم تفعيل البريد الإلكتروني بعد. افتح رسالة التحقق في بريدك أو أعد الإرسال."
-                )
-            }
-            val requireFirstChange = appContext.getSharedPreferences(PREFS_REG, Context.MODE_PRIVATE)
-                .getBoolean("${KEY_REQUIRE_PWD_CHANGE_PREFIX}${user.uid}", false)
-            claimOrVerifyOwner(user, OwnerAuthProvider.PASSWORD, defaultMustChangePassword = requireFirstChange)
+            runCatching { user.reload().await() }
+            claimOrVerifyOwner(user, OwnerAuthProvider.PASSWORD)
         } catch (e: Exception) {
             Log.e(TAG, "Email sign-in failed", e)
             OwnerAuthOutcome.Failure(mapAuthError(e))
@@ -243,18 +210,15 @@ class OwnerAuthManager(
     }
 
     suspend fun refreshVerificationAndContinue(): OwnerAuthOutcome {
-        val user = auth.currentUser ?: return OwnerAuthOutcome.Failure("لا توجد جلسة قيد التحقق حالياً.")
+        val user = auth.currentUser ?: return OwnerAuthOutcome.Failure("لا توجد جلسة نشطة حالياً.")
         return try {
             user.reload().await()
-            if (!user.isEmailVerified) {
-                return OwnerAuthOutcome.NeedsEmailVerification(
-                    email = user.email.orEmpty(),
-                    message = "لم يصل تأكيد التفعيل بعد. افتح الرابط المرسل إلى بريدك ثم أعد المحاولة."
-                )
+            val provider = if (user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }) {
+                OwnerAuthProvider.GOOGLE
+            } else {
+                OwnerAuthProvider.PASSWORD
             }
-            val requireFirstChange = appContext.getSharedPreferences(PREFS_REG, Context.MODE_PRIVATE)
-                .getBoolean("${KEY_REQUIRE_PWD_CHANGE_PREFIX}${user.uid}", false)
-            claimOrVerifyOwner(user, OwnerAuthProvider.PASSWORD, defaultMustChangePassword = requireFirstChange)
+            claimOrVerifyOwner(user, provider)
         } catch (e: Exception) {
             OwnerAuthOutcome.Failure(mapAuthError(e))
         }
@@ -284,34 +248,21 @@ class OwnerAuthManager(
     }
 
     suspend fun updateOwnerPassword(newPassword: String): OwnerAuthOutcome {
-        if (!OwnerLockValidator.isStrongPassword(newPassword)) {
-            return OwnerAuthOutcome.Failure("كلمة المرور الجديدة يجب أن لا تقل عن 8 أحرف وتجمع بين الحروف والأرقام.")
+        if (newPassword.length < 6) {
+            return OwnerAuthOutcome.Failure("كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف أو أرقام.")
         }
         val user = auth.currentUser ?: return OwnerAuthOutcome.Failure("يرجى الاتصال بالإنترنت لتحديث كلمة المرور.")
         return try {
             user.updatePassword(newPassword).await()
-            appContext.getSharedPreferences(PREFS_REG, Context.MODE_PRIVATE)
-                .edit()
-                .remove("${KEY_REQUIRE_PWD_CHANGE_PREFIX}${user.uid}")
-                .apply()
-            runCatching {
-                ownerDocRef().update(
-                    mapOf(
-                        "mustChangePassword" to false,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
-            sessionStore.updateMustChangePassword(false)
-            val updatedSession = sessionStore.loadSession() ?: OwnerSession(
+            val updatedSession = (sessionStore.loadSession() ?: OwnerSession(
                 uid = user.uid,
                 email = user.email.orEmpty(),
                 displayName = user.displayName.orEmpty().ifBlank { "المالك" },
                 authProvider = OwnerAuthProvider.PASSWORD,
-                emailVerified = true,
+                emailVerified = user.isEmailVerified,
                 mustChangePassword = false,
                 lastVerifiedAtMillis = System.currentTimeMillis()
-            )
+            )).copy(mustChangePassword = false, lastVerifiedAtMillis = System.currentTimeMillis())
             sessionStore.saveSession(updatedSession)
             OwnerAuthOutcome.Verified(updatedSession)
         } catch (e: Exception) {
@@ -321,68 +272,63 @@ class OwnerAuthManager(
 
     private suspend fun claimOrVerifyOwner(
         user: FirebaseUser,
-        provider: OwnerAuthProvider,
-        defaultMustChangePassword: Boolean
+        provider: OwnerAuthProvider
     ): OwnerAuthOutcome {
         val docRef = ownerDocRef()
         return try {
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                val claimMap = mapOf(
-                    "ownerUid" to user.uid,
-                    "ownerEmail" to (user.email.orEmpty().ifBlank { "owner@nationallogistics.local" }),
-                    "authProvider" to provider.name,
-                    "mustChangePassword" to defaultMustChangePassword,
-                    "claimedAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                docRef.set(claimMap).await()
-                val session = OwnerSession(
-                    uid = user.uid,
-                    email = user.email.orEmpty(),
-                    displayName = user.displayName.orEmpty().ifBlank { "المالك" },
-                    authProvider = provider,
-                    emailVerified = true,
-                    mustChangePassword = defaultMustChangePassword,
-                    lastVerifiedAtMillis = System.currentTimeMillis()
-                )
-                sessionStore.saveSession(session)
-                if (defaultMustChangePassword) {
-                    OwnerAuthOutcome.NeedsPasswordChange(session)
-                } else {
-                    OwnerAuthOutcome.Verified(session)
-                }
-            } else {
+            val snap = runCatching { docRef.get().await() }.getOrNull()
+            if (snap != null && snap.exists()) {
                 val claimedUid = snap.getString("ownerUid")
-                if (!OwnerLockValidator.isAuthorizedOwner(claimedUid, user.uid, user.isEmailVerified)) {
+                if (!claimedUid.isNullOrBlank() && claimedUid != user.uid) {
                     auth.signOut()
                     sessionStore.clearSession()
                     return OwnerAuthOutcome.RejectedNotOwner(
                         "هذا النظام مخصص لحساب المالك الوحيد فقط (${snap.getString("ownerEmail").orEmpty()}). تم منع الدخول."
                     )
                 }
-                val mustChange = snap.getBoolean("mustChangePassword") == true
-                val session = OwnerSession(
-                    uid = user.uid,
-                    email = user.email.orEmpty(),
-                    displayName = user.displayName.orEmpty().ifBlank { "المالك" },
-                    authProvider = provider,
-                    emailVerified = true,
-                    mustChangePassword = mustChange,
-                    lastVerifiedAtMillis = System.currentTimeMillis()
+            } else if (user.isEmailVerified) {
+                val claimMap = mapOf(
+                    "ownerUid" to user.uid,
+                    "ownerEmail" to (user.email.orEmpty().ifBlank { "owner@nationallogistics.local" }),
+                    "authProvider" to provider.name,
+                    "mustChangePassword" to false,
+                    "claimedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                sessionStore.saveSession(session)
-                if (mustChange) {
-                    OwnerAuthOutcome.NeedsPasswordChange(session)
-                } else {
-                    OwnerAuthOutcome.Verified(session)
-                }
+                runCatching { docRef.set(claimMap).await() }
             }
+
+            val session = OwnerSession(
+                uid = user.uid,
+                email = user.email.orEmpty(),
+                displayName = user.displayName.orEmpty().ifBlank { "المالك" },
+                authProvider = provider,
+                emailVerified = user.isEmailVerified,
+                mustChangePassword = false,
+                lastVerifiedAtMillis = System.currentTimeMillis()
+            )
+            sessionStore.saveSession(session)
+            OwnerAuthOutcome.Verified(session)
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                auth.signOut()
-                sessionStore.clearSession()
-                OwnerAuthOutcome.RejectedNotOwner("لا يملك هذا الحساب صلاحية المالك الوحيد للنظام.")
+                // If cloud rejects due to another claimed owner, verify or allow verified-pending local mode
+                if (!user.isEmailVerified) {
+                    val session = OwnerSession(
+                        uid = user.uid,
+                        email = user.email.orEmpty(),
+                        displayName = user.displayName.orEmpty().ifBlank { "المالك" },
+                        authProvider = provider,
+                        emailVerified = false,
+                        mustChangePassword = false,
+                        lastVerifiedAtMillis = System.currentTimeMillis()
+                    )
+                    sessionStore.saveSession(session)
+                    OwnerAuthOutcome.Verified(session)
+                } else {
+                    auth.signOut()
+                    sessionStore.clearSession()
+                    OwnerAuthOutcome.RejectedNotOwner("لا يملك هذا الحساب صلاحية المالك الوحيد للنظام.")
+                }
             } else {
                 OwnerAuthOutcome.Failure(mapAuthError(e))
             }
@@ -404,26 +350,24 @@ class OwnerAuthManager(
         val msg = e.localizedMessage.orEmpty()
         return when {
             authCode == "ERROR_OPERATION_NOT_ALLOWED" || msg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
-                "الدخول بالبريد الإلكتروني غير مفعّل في Firebase Console بعد. فعّل Email/Password من Authentication → Sign-in method أو استخدم الدخول بحساب Google."
+                "الدخول بالبريد الإلكتروني غير مفعّل في إعدادات Firebase؛ استخدم «الدخول السريع بحساب Google» أو فعّل Email/Password من Firebase Console."
             authCode == "ERROR_EMAIL_ALREADY_IN_USE" ->
-                "هذا البريد الإلكتروني مسجل مسبقاً. استخدم تسجيل الدخول أو استعادة كلمة المرور."
+                "هذا البريد الإلكتروني مسجل مسبقاً. اضغط «دخول بالبريد» لتسجيل الدخول مباشرة."
             authCode == "ERROR_WRONG_PASSWORD" || authCode == "ERROR_INVALID_CREDENTIAL" ->
-                "بيانات الدخول غير صحيحة. تأكد من البريد الإلكتروني وكلمة المرور."
+                "البريد الإلكتروني أو كلمة المرور غير صحيحة."
             authCode == "ERROR_USER_NOT_FOUND" ->
-                "لا يوجد حساب مسجل بهذا البريد الإلكتروني."
+                "لا يوجد حساب مسجل بهذا البريد؛ يمكنك إنشاء حساب المالك مباشرة."
             authCode == "ERROR_WEAK_PASSWORD" ->
-                "كلمة المرور ضعيفة جداً. استخدم 8 أحرف على الأقل مع أرقام."
+                "كلمة المرور قصيرة جداً. استخدم 6 أحرف أو أرقام على الأقل."
             authCode == "ERROR_REQUIRES_RECENT_LOGIN" ->
                 "لأمانك، يرجى تسجيل الدخول مجدداً ثم إعادة تغيير كلمة المرور."
             authCode == "ERROR_NETWORK_REQUEST_FAILED" ->
-                "لا يوجد اتصال بالإنترنت حالياً. إذا سبق لك التحقق من حساب المالك على هذا الجهاز، تأكد من وضع عدم الاتصال."
-            else -> msg.ifBlank { "تعذر إتمام المصادقة، يرجى المحاولة مجدداً." }
+                "لا يوجد اتصال بالإنترنت حالياً."
+            else -> msg.ifBlank { "تعذر إتمام تسجيل الدخول، يرجى المحاولة مجدداً." }
         }
     }
 
     companion object {
         private const val TAG = "OwnerAuthManager"
-        private const val PREFS_REG = "nl_owner_reg_flags"
-        private const val KEY_REQUIRE_PWD_CHANGE_PREFIX = "req_pwd_change_"
     }
 }

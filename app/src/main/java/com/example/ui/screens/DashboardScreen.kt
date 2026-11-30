@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -22,9 +25,6 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.TrendingDown
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,36 +82,40 @@ fun DashboardScreen(
     var selectedScope by remember { mutableStateOf(DashboardViewScope.COMBINED) }
     val overview = bundle.overview
 
-    val cashMinor = when (selectedScope) {
-        DashboardViewScope.COMBINED -> overview.totalCashAvailableMinor
-        DashboardViewScope.COMPANY -> overview.company.cashAvailableMinor
-        DashboardViewScope.PERSONAL -> overview.personal.cashAvailableMinor
+    val metrics = remember(selectedScope, overview) {
+        when (selectedScope) {
+            DashboardViewScope.COMBINED -> longArrayOf(
+                overview.totalCashAvailableMinor,
+                overview.totalAssetsMinor,
+                overview.totalLiabilitiesMinor,
+                overview.combinedNetWorthMinor,
+                overview.combinedIncomeEliminatedMinor,
+                overview.combinedExpenseEliminatedMinor
+            )
+            DashboardViewScope.COMPANY -> longArrayOf(
+                overview.company.cashAvailableMinor,
+                overview.company.totalAssetsMinor,
+                overview.company.totalLiabilitiesMinor,
+                overview.company.netWorthMinor,
+                overview.company.operationalIncomeMinor,
+                overview.company.operationalExpenseMinor
+            )
+            DashboardViewScope.PERSONAL -> longArrayOf(
+                overview.personal.cashAvailableMinor,
+                overview.personal.totalAssetsMinor,
+                overview.personal.totalLiabilitiesMinor,
+                overview.personal.netWorthMinor,
+                overview.personal.operationalIncomeMinor,
+                overview.personal.operationalExpenseMinor
+            )
+        }
     }
-    val assetsMinor = when (selectedScope) {
-        DashboardViewScope.COMBINED -> overview.totalAssetsMinor
-        DashboardViewScope.COMPANY -> overview.company.totalAssetsMinor
-        DashboardViewScope.PERSONAL -> overview.personal.totalAssetsMinor
-    }
-    val liabilitiesMinor = when (selectedScope) {
-        DashboardViewScope.COMBINED -> overview.totalLiabilitiesMinor
-        DashboardViewScope.COMPANY -> overview.company.totalLiabilitiesMinor
-        DashboardViewScope.PERSONAL -> overview.personal.totalLiabilitiesMinor
-    }
-    val netWorthMinor = when (selectedScope) {
-        DashboardViewScope.COMBINED -> overview.combinedNetWorthMinor
-        DashboardViewScope.COMPANY -> overview.company.netWorthMinor
-        DashboardViewScope.PERSONAL -> overview.personal.netWorthMinor
-    }
-    val incomeMinor = when (selectedScope) {
-        DashboardViewScope.COMBINED -> overview.combinedIncomeEliminatedMinor
-        DashboardViewScope.COMPANY -> overview.company.operationalIncomeMinor
-        DashboardViewScope.PERSONAL -> overview.personal.operationalIncomeMinor
-    }
-    val expenseMinor = when (selectedScope) {
-        DashboardViewScope.COMBINED -> overview.combinedExpenseEliminatedMinor
-        DashboardViewScope.COMPANY -> overview.company.operationalExpenseMinor
-        DashboardViewScope.PERSONAL -> overview.personal.operationalExpenseMinor
-    }
+    val cashMinor = metrics[0]
+    val assetsMinor = metrics[1]
+    val liabilitiesMinor = metrics[2]
+    val netWorthMinor = metrics[3]
+    val incomeMinor = metrics[4]
+    val expenseMinor = metrics[5]
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -254,7 +258,7 @@ fun DashboardScreen(
                     title = "إجمالي الالتزامات",
                     value = MoneyMath.formatMoney(liabilitiesMinor),
                     subtitle = "${bundle.prioritizedDebts.size} التزام قائم",
-                    icon = Icons.Default.ReceiptLong,
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     accentColor = LossRed,
                     modifier = Modifier.weight(1f),
                     onClick = onOpenDebts
@@ -271,7 +275,7 @@ fun DashboardScreen(
                     title = "الإيرادات التشغيلية",
                     value = MoneyMath.formatMoney(incomeMinor),
                     subtitle = "صافي: ${MoneyMath.formatMoney(incomeMinor - expenseMinor)}",
-                    icon = Icons.Default.TrendingUp,
+                    icon = Icons.AutoMirrored.Filled.TrendingUp,
                     accentColor = ProfitGreen,
                     modifier = Modifier.weight(1f)
                 )
@@ -279,7 +283,7 @@ fun DashboardScreen(
                     title = "المصروفات التشغيلية",
                     value = MoneyMath.formatMoney(expenseMinor),
                     subtitle = "تستثني السحب الشخصي",
-                    icon = Icons.Default.TrendingDown,
+                    icon = Icons.AutoMirrored.Filled.TrendingDown,
                     accentColor = BrightGold,
                     modifier = Modifier.weight(1f)
                 )

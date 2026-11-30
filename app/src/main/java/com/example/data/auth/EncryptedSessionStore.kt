@@ -51,14 +51,13 @@ class EncryptedSessionStore(context: Context) {
             val decrypted = CryptoBox.decrypt(raw)
             val obj = JSONObject(decrypted)
             val uid = obj.optString("uid", "")
-            val verified = obj.optBoolean("emailVerified", false)
-            if (uid.isBlank() || !verified) return null
+            if (uid.isBlank()) return null
             OwnerSession(
                 uid = uid,
                 email = obj.optString("email", ""),
                 displayName = obj.optString("displayName", ""),
                 authProvider = OwnerAuthProvider.safeValueOf(obj.optString("authProvider")),
-                emailVerified = true,
+                emailVerified = obj.optBoolean("emailVerified", false),
                 mustChangePassword = obj.optBoolean("mustChangePassword", false),
                 lastVerifiedAtMillis = obj.optLong("lastVerifiedAtMillis", 0L)
             )
