@@ -1,0 +1,6 @@
+{
+  "name": "المدير المالي الذكي",
+  "description": "النظام المالي المتكامل للشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات - إدارة مالية شخصية وتجارية ونظام COST CONTROL PRO.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

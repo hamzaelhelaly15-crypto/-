@@ -1,0 +1,588 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isEmailVerified() &&
+        request.auth.uid == userId &&
+        (
+          !exists(/databases/$(database)/documents/appConfig/owner) ||
+          get(/databases/$(database)/documents/appConfig/owner).data.ownerUid == request.auth.uid
+        );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function reqStr(data, key, minLen, maxLen) {
+      return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function optStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function reqInt(data, key) {
+      return key in data && data[key] is int;
+    }
+
+    function reqNonNegInt(data, key) {
+      return key in data && data[key] is int && data[key] >= 0;
+    }
+
+    function reqTimestamp(data, key) {
+      return key in data && data[key] is timestamp && data[key] <= request.time;
+    }
+
+    function isValidScope(s) {
+      return s in ['PERSONAL', 'COMPANY'];
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidAccount(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'name', 1, 120) &&
+        data.accountType in ['CASHBOX', 'BANK', 'WALLET'] &&
+        isValidScope(data.scope) &&
+        reqStr(data, 'currency', 2, 10) &&
+        reqInt(data, 'openingBalanceMinor') &&
+        reqInt(data, 'currentBalanceMinor') &&
+        optStr(data, 'bankName', 120) &&
+        optStr(data, 'accountNumberLast4', 20) &&
+        optStr(data, 'notes', 1000) &&
+        data.archived is bool &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAsset(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'name', 1, 150) &&
+        data.category in [
+          'CASH_ON_HAND', 'BANK_ACCOUNT', 'ELECTRONIC_WALLET',
+          'CUSTOMER_RECEIVABLE', 'INDIVIDUAL_RECEIVABLE', 'INVENTORY',
+          'EQUIPMENT_FIXED', 'VEHICLES', 'OTHER'
+        ] &&
+        isValidScope(data.scope) &&
+        reqNonNegInt(data, 'valueMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        reqStr(data, 'locationOrAccount', 1, 150) &&
+        reqInt(data, 'valuationDateMillis') &&
+        optStr(data, 'attachmentRef', 500) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidLiability(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'title', 1, 150) &&
+        reqStr(data, 'creditorName', 1, 150) &&
+        data.category in [
+          'PERSONAL_DEBT', 'COMPANY_DEBT', 'SUPPLIER_BALANCE', 'CUSTOMER_ADVANCE',
+          'BANK_LOAN', 'INSTALLMENT', 'OUTSTANDING_CHECK', 'PROMISSORY_NOTE',
+          'RENT', 'SALARIES', 'TAXES_GOV', 'OTHER'
+        ] &&
+        isValidScope(data.scope) &&
+        reqNonNegInt(data, 'originalAmountMinor') &&
+        reqNonNegInt(data, 'paidAmountMinor') &&
+        reqNonNegInt(data, 'remainingAmountMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        reqInt(data, 'dueDateMillis') &&
+        data.paymentSchedule in ['ONE_TIME', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'CUSTOM'] &&
+        data.riskLevel in ['LOW', 'MEDIUM', 'HIGH_LEGAL', 'CRITICAL_OPERATIONAL'] &&
+        data.negotiable is bool &&
+        reqNonNegInt(data, 'penaltyRateBps') &&
+        data.status in ['ACTIVE', 'PARTIAL', 'OVERDUE', 'SETTLED', 'RESCHEDULED'] &&
+        optStr(data, 'attachmentRef', 500) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidContact(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'name', 1, 150) &&
+        data.contactType in ['CUSTOMER', 'SUPPLIER', 'INDIVIDUAL', 'COMPANY', 'CONTRACTING_ENTITY', 'BANK'] &&
+        isValidScope(data.scope) &&
+        optStr(data, 'phone', 40) &&
+        optStr(data, 'email', 120) &&
+        optStr(data, 'address', 300) &&
+        reqInt(data, 'openingBalanceMinor') &&
+        reqInt(data, 'totalInvoicedMinor') &&
+        reqInt(data, 'totalPaidMinor') &&
+        reqInt(data, 'remainingBalanceMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        optStr(data, 'attachmentRef', 500) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidProject(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'name', 1, 160) &&
+        data.category in [
+          'INSTITUTIONAL_CATERING', 'SCHOOL_FEEDING', 'FACTORY_CATERING',
+          'FOOD_SUPPLY', 'CENTRAL_KITCHENS', 'AGRICULTURAL_SOURCING',
+          'AGRICULTURAL_EXPORTS', 'OTHER'
+        ] &&
+        optStr(data, 'clientContactId', 128) &&
+        reqStr(data, 'clientName', 1, 150) &&
+        optStr(data, 'contractReference', 120) &&
+        reqInt(data, 'startDateMillis') &&
+        reqInt(data, 'endDateMillis') &&
+        reqNonNegInt(data, 'contractValueMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        data.status in ['PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'CANCELLED'] &&
+        reqNonNegInt(data, 'directCostBudgetMinor') &&
+        reqNonNegInt(data, 'indirectCostBudgetMinor') &&
+        optStr(data, 'documentRef', 500) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'txNumber', 1, 64) &&
+        reqInt(data, 'txDateMillis') &&
+        data.scope in ['PERSONAL', 'COMPANY', 'INTER_ACCOUNT'] &&
+        data.txType in [
+          'INCOME', 'EXPENSE', 'COLLECTION', 'SUPPLIER_PAYMENT', 'CUSTOMER_PAYMENT',
+          'CASH_DEPOSIT', 'CASH_WITHDRAWAL', 'INTERNAL_TRANSFER', 'OWNER_CONTRIBUTION',
+          'OWNER_WITHDRAWAL', 'LOAN_RECEIVED', 'LOAN_REPAYMENT', 'REFUND', 'ADJUSTMENT'
+        ] &&
+        reqStr(data, 'category', 1, 100) &&
+        reqStr(data, 'accountId', 1, 128) &&
+        reqStr(data, 'accountName', 1, 120) &&
+        optStr(data, 'targetAccountId', 128) &&
+        optStr(data, 'targetAccountName', 120) &&
+        optStr(data, 'projectId', 128) &&
+        optStr(data, 'projectName', 160) &&
+        optStr(data, 'contactId', 128) &&
+        optStr(data, 'contactName', 150) &&
+        optStr(data, 'liabilityId', 128) &&
+        reqNonNegInt(data, 'amountMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        reqNonNegInt(data, 'exchangeRateScaled') &&
+        reqNonNegInt(data, 'egpEquivalentMinor') &&
+        data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CHECK', 'WALLET', 'CARD', 'PROMISSORY_NOTE', 'OTHER'] &&
+        reqStr(data, 'description', 1, 300) &&
+        optStr(data, 'attachmentRef', 500) &&
+        data.status in ['POSTED', 'PENDING', 'RECONCILED', 'VOIDED'] &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidInventoryItem(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'name', 1, 150) &&
+        data.itemKind in ['RAW_MATERIAL', 'FINISHED_PRODUCT', 'PACKAGING'] &&
+        data.baseUnit in ['GRAM', 'KILOGRAM', 'TON', 'MILLILITER', 'LITER', 'PIECE', 'CARTON', 'BOX', 'PACKAGE', 'OTHER'] &&
+        reqNonNegInt(data, 'currentQtyScaled') &&
+        reqNonNegInt(data, 'minStockQtyScaled') &&
+        reqNonNegInt(data, 'weightedAvgCostMilliMinor') &&
+        reqNonNegInt(data, 'lastPurchaseCostMilliMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidStockMovement(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'itemId', 1, 128) &&
+        reqStr(data, 'itemName', 1, 150) &&
+        data.movementType in ['PURCHASE', 'ISSUE_TO_PRODUCTION', 'RETURN', 'WASTE', 'ADJUSTMENT'] &&
+        reqInt(data, 'quantityInputScaled') &&
+        reqStr(data, 'inputUnit', 1, 30) &&
+        reqInt(data, 'quantityBaseScaled') &&
+        reqNonNegInt(data, 'unitCostMilliMinor') &&
+        reqNonNegInt(data, 'totalCostMinor') &&
+        optStr(data, 'supplierContactId', 128) &&
+        optStr(data, 'supplierName', 150) &&
+        optStr(data, 'projectId', 128) &&
+        reqInt(data, 'movementDateMillis') &&
+        optStr(data, 'reason', 250) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidRecipe(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'name', 1, 150) &&
+        reqStr(data, 'category', 1, 100) &&
+        reqNonNegInt(data, 'revisionNumber') &&
+        reqNonNegInt(data, 'servingsCount') &&
+        reqNonNegInt(data, 'prepLossPercentBps') &&
+        reqNonNegInt(data, 'finalUsableQtyScaled') &&
+        reqStr(data, 'usableUnit', 1, 30) &&
+        reqNonNegInt(data, 'packagingCostMinor') &&
+        reqNonNegInt(data, 'laborCostMinor') &&
+        reqNonNegInt(data, 'energyCostMinor') &&
+        reqNonNegInt(data, 'transportCostMinor') &&
+        reqNonNegInt(data, 'overheadCostMinor') &&
+        reqNonNegInt(data, 'sellingPricePerServingMinor') &&
+        reqStr(data, 'currency', 2, 10) &&
+        data.ingredients is list && data.ingredients.size() <= 50 &&
+        (data.ingredients.size() == 0 || data.ingredients[0] is map) &&
+        optStr(data, 'revisionNotes', 500) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidProductionRun(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'recipeId', 1, 128) &&
+        reqStr(data, 'recipeName', 1, 150) &&
+        optStr(data, 'projectId', 128) &&
+        reqNonNegInt(data, 'plannedQtyScaled') &&
+        reqNonNegInt(data, 'actualQtyScaled') &&
+        reqNonNegInt(data, 'theoreticalConsumedCostMinor') &&
+        reqNonNegInt(data, 'actualConsumedCostMinor') &&
+        reqNonNegInt(data, 'returnedCostMinor') &&
+        reqNonNegInt(data, 'wasteCostMinor') &&
+        reqNonNegInt(data, 'damagedQtyScaled') &&
+        optStr(data, 'lossReason', 300) &&
+        reqInt(data, 'runDateMillis') &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidCateringCosting(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'contractTitle', 1, 160) &&
+        optStr(data, 'projectId', 128) &&
+        reqNonNegInt(data, 'beneficiariesCount') &&
+        reqNonNegInt(data, 'mealsPerDay') &&
+        reqNonNegInt(data, 'operatingDays') &&
+        reqNonNegInt(data, 'sellingPricePerMealMinor') &&
+        reqNonNegInt(data, 'foodCostPerMealMinor') &&
+        reqNonNegInt(data, 'packagingCostPerMealMinor') &&
+        reqNonNegInt(data, 'laborCostTotalMinor') &&
+        reqNonNegInt(data, 'transportCostTotalMinor') &&
+        reqNonNegInt(data, 'fuelCostTotalMinor') &&
+        reqNonNegInt(data, 'utilitiesCostTotalMinor') &&
+        reqNonNegInt(data, 'managementOverheadMinor') &&
+        reqNonNegInt(data, 'otherDirectCostMinor') &&
+        reqNonNegInt(data, 'collectionLagDays') &&
+        reqStr(data, 'currency', 2, 10) &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExportCosting(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'shipmentName', 1, 160) &&
+        reqStr(data, 'cropName', 1, 120) &&
+        data.incoterm in ['EXW', 'FOB', 'CIF'] &&
+        optStr(data, 'projectId', 128) &&
+        reqNonNegInt(data, 'grossPurchasedKgScaled') &&
+        reqNonNegInt(data, 'rejectedKgScaled') &&
+        reqNonNegInt(data, 'purchaseCostMinor') &&
+        reqNonNegInt(data, 'harvestingCostMinor') &&
+        reqNonNegInt(data, 'sortingGradingCostMinor') &&
+        reqNonNegInt(data, 'washingTreatmentLabCostMinor') &&
+        reqNonNegInt(data, 'packagingCostMinor') &&
+        reqNonNegInt(data, 'storageRefrigCostMinor') &&
+        reqNonNegInt(data, 'internalTransportCostMinor') &&
+        reqNonNegInt(data, 'customsClearanceCostMinor') &&
+        reqNonNegInt(data, 'shippingCostMinor') &&
+        reqNonNegInt(data, 'insuranceCostMinor') &&
+        reqNonNegInt(data, 'bankFeesCostMinor') &&
+        reqNonNegInt(data, 'exportDocsOtherCostMinor') &&
+        reqStr(data, 'sellingCurrency', 2, 10) &&
+        reqNonNegInt(data, 'exchangeRateToEgpScaled') &&
+        reqInt(data, 'exchangeRateDateMillis') &&
+        reqNonNegInt(data, 'sellingPricePerTonForeignMinor') &&
+        optStr(data, 'notes', 1000) &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAuditLog(data, userId) {
+      return data.userId == userId &&
+        data.action in ['CREATE', 'UPDATE', 'DELETE', 'RESTORE', 'LOGIN', 'LOGOUT', 'EXPORT'] &&
+        reqStr(data, 'entityType', 1, 64) &&
+        reqStr(data, 'entityId', 1, 128) &&
+        reqStr(data, 'summary', 1, 500) &&
+        optStr(data, 'beforeSnapshot', 2000) &&
+        optStr(data, 'afterSnapshot', 2000) &&
+        reqStr(data, 'performedByEmail', 1, 160) &&
+        reqTimestamp(data, 'createdAt');
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.userId == userId &&
+        reqStr(data, 'defaultCurrency', 2, 10) &&
+        reqNonNegInt(data, 'lowCashAlertThresholdMinor') &&
+        reqNonNegInt(data, 'upcomingDueDays') &&
+        reqNonNegInt(data, 'wasteAlertPercentBps') &&
+        data.alertsEnabled is bool &&
+        reqTimestamp(data, 'createdAt') &&
+        reqTimestamp(data, 'updatedAt');
+    }
+
+    // --- Collection Match Blocks ---
+
+    match /appConfig/owner {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isEmailVerified() &&
+        !exists(/databases/$(database)/documents/appConfig/owner) &&
+        incoming().keys().hasAll(['ownerUid', 'ownerEmail', 'authProvider', 'mustChangePassword', 'claimedAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerUid', 'ownerEmail', 'authProvider', 'mustChangePassword', 'claimedAt', 'updatedAt']) &&
+        incoming().ownerUid == request.auth.uid &&
+        reqStr(incoming(), 'ownerEmail', 3, 160) &&
+        incoming().authProvider in ['GOOGLE', 'PASSWORD'] &&
+        incoming().mustChangePassword is bool &&
+        reqTimestamp(incoming(), 'claimedAt') &&
+        reqTimestamp(incoming(), 'updatedAt');
+      allow update: if isEmailVerified() &&
+        resource != null &&
+        resource.data.ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().claimedAt == existing().claimedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['authProvider', 'mustChangePassword', 'updatedAt']) &&
+        incoming().authProvider in ['GOOGLE', 'PASSWORD'] &&
+        incoming().mustChangePassword is bool &&
+        reqTimestamp(incoming(), 'updatedAt');
+      allow delete: if false;
+    }
+
+    match /users/{userId}/accounts/{accountId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(accountId);
+      allow create: if isOwner(userId) && isValidId(accountId) &&
+        incoming().keys().hasAll(['userId', 'name', 'accountType', 'scope', 'currency', 'openingBalanceMinor', 'currentBalanceMinor', 'archived', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'accountType', 'scope', 'currency', 'openingBalanceMinor', 'currentBalanceMinor', 'bankName', 'accountNumberLast4', 'notes', 'archived', 'createdAt', 'updatedAt']) &&
+        isValidAccount(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(accountId) &&
+        isValidAccount(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'scope', 'currency', 'openingBalanceMinor', 'currentBalanceMinor', 'bankName', 'accountNumberLast4', 'notes', 'archived', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(accountId);
+    }
+
+    match /users/{userId}/assets/{assetId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(assetId);
+      allow create: if isOwner(userId) && isValidId(assetId) &&
+        incoming().keys().hasAll(['userId', 'name', 'category', 'scope', 'valueMinor', 'currency', 'locationOrAccount', 'valuationDateMillis', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'category', 'scope', 'valueMinor', 'currency', 'locationOrAccount', 'valuationDateMillis', 'attachmentRef', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidAsset(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(assetId) &&
+        isValidAsset(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'scope', 'valueMinor', 'currency', 'locationOrAccount', 'valuationDateMillis', 'attachmentRef', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(assetId);
+    }
+
+    match /users/{userId}/liabilities/{liabilityId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(liabilityId);
+      allow create: if isOwner(userId) && isValidId(liabilityId) &&
+        incoming().keys().hasAll(['userId', 'title', 'creditorName', 'category', 'scope', 'originalAmountMinor', 'paidAmountMinor', 'remainingAmountMinor', 'currency', 'dueDateMillis', 'paymentSchedule', 'riskLevel', 'negotiable', 'penaltyRateBps', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'creditorName', 'category', 'scope', 'originalAmountMinor', 'paidAmountMinor', 'remainingAmountMinor', 'currency', 'dueDateMillis', 'paymentSchedule', 'riskLevel', 'negotiable', 'penaltyRateBps', 'status', 'attachmentRef', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidLiability(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(liabilityId) &&
+        isValidLiability(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'creditorName', 'category', 'scope', 'originalAmountMinor', 'paidAmountMinor', 'remainingAmountMinor', 'currency', 'dueDateMillis', 'paymentSchedule', 'riskLevel', 'negotiable', 'penaltyRateBps', 'status', 'attachmentRef', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(liabilityId);
+    }
+
+    match /users/{userId}/contacts/{contactId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(contactId);
+      allow create: if isOwner(userId) && isValidId(contactId) &&
+        incoming().keys().hasAll(['userId', 'name', 'contactType', 'scope', 'openingBalanceMinor', 'totalInvoicedMinor', 'totalPaidMinor', 'remainingBalanceMinor', 'currency', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'contactType', 'scope', 'phone', 'email', 'address', 'openingBalanceMinor', 'totalInvoicedMinor', 'totalPaidMinor', 'remainingBalanceMinor', 'currency', 'attachmentRef', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidContact(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(contactId) &&
+        isValidContact(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contactType', 'scope', 'phone', 'email', 'address', 'openingBalanceMinor', 'totalInvoicedMinor', 'totalPaidMinor', 'remainingBalanceMinor', 'currency', 'attachmentRef', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(contactId);
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(projectId);
+      allow create: if isOwner(userId) && isValidId(projectId) &&
+        incoming().keys().hasAll(['userId', 'name', 'category', 'clientName', 'startDateMillis', 'endDateMillis', 'contractValueMinor', 'currency', 'status', 'directCostBudgetMinor', 'indirectCostBudgetMinor', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'category', 'clientContactId', 'clientName', 'contractReference', 'startDateMillis', 'endDateMillis', 'contractValueMinor', 'currency', 'status', 'directCostBudgetMinor', 'indirectCostBudgetMinor', 'documentRef', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidProject(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(projectId) &&
+        isValidProject(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'clientContactId', 'clientName', 'contractReference', 'startDateMillis', 'endDateMillis', 'contractValueMinor', 'currency', 'status', 'directCostBudgetMinor', 'indirectCostBudgetMinor', 'documentRef', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(projectId);
+    }
+
+    match /users/{userId}/transactions/{txId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(txId);
+      allow create: if isOwner(userId) && isValidId(txId) &&
+        incoming().keys().hasAll(['userId', 'txNumber', 'txDateMillis', 'scope', 'txType', 'category', 'accountId', 'accountName', 'amountMinor', 'currency', 'exchangeRateScaled', 'egpEquivalentMinor', 'paymentMethod', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'txNumber', 'txDateMillis', 'scope', 'txType', 'category', 'accountId', 'accountName', 'targetAccountId', 'targetAccountName', 'projectId', 'projectName', 'contactId', 'contactName', 'liabilityId', 'amountMinor', 'currency', 'exchangeRateScaled', 'egpEquivalentMinor', 'paymentMethod', 'description', 'attachmentRef', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidTransaction(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(txId) &&
+        isValidTransaction(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['txNumber', 'txDateMillis', 'scope', 'txType', 'category', 'accountId', 'accountName', 'targetAccountId', 'targetAccountName', 'projectId', 'projectName', 'contactId', 'contactName', 'liabilityId', 'amountMinor', 'currency', 'exchangeRateScaled', 'egpEquivalentMinor', 'paymentMethod', 'description', 'attachmentRef', 'status', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(txId);
+    }
+
+    match /users/{userId}/inventoryItems/{itemId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+      allow create: if isOwner(userId) && isValidId(itemId) &&
+        incoming().keys().hasAll(['userId', 'name', 'itemKind', 'baseUnit', 'currentQtyScaled', 'minStockQtyScaled', 'weightedAvgCostMilliMinor', 'lastPurchaseCostMilliMinor', 'currency', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'itemKind', 'baseUnit', 'currentQtyScaled', 'minStockQtyScaled', 'weightedAvgCostMilliMinor', 'lastPurchaseCostMilliMinor', 'currency', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidInventoryItem(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(itemId) &&
+        isValidInventoryItem(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemKind', 'baseUnit', 'currentQtyScaled', 'minStockQtyScaled', 'weightedAvgCostMilliMinor', 'lastPurchaseCostMilliMinor', 'currency', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/stockMovements/{movementId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(movementId);
+      allow create: if isOwner(userId) && isValidId(movementId) &&
+        incoming().keys().hasAll(['userId', 'itemId', 'itemName', 'movementType', 'quantityInputScaled', 'inputUnit', 'quantityBaseScaled', 'unitCostMilliMinor', 'totalCostMinor', 'movementDateMillis', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'itemId', 'itemName', 'movementType', 'quantityInputScaled', 'inputUnit', 'quantityBaseScaled', 'unitCostMilliMinor', 'totalCostMinor', 'supplierContactId', 'supplierName', 'projectId', 'movementDateMillis', 'reason', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidStockMovement(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(movementId) &&
+        isValidStockMovement(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['itemId', 'itemName', 'movementType', 'quantityInputScaled', 'inputUnit', 'quantityBaseScaled', 'unitCostMilliMinor', 'totalCostMinor', 'supplierContactId', 'supplierName', 'projectId', 'movementDateMillis', 'reason', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(movementId);
+    }
+
+    match /users/{userId}/recipes/{recipeId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(recipeId);
+      allow create: if isOwner(userId) && isValidId(recipeId) &&
+        incoming().keys().hasAll(['userId', 'name', 'category', 'revisionNumber', 'servingsCount', 'prepLossPercentBps', 'finalUsableQtyScaled', 'usableUnit', 'packagingCostMinor', 'laborCostMinor', 'energyCostMinor', 'transportCostMinor', 'overheadCostMinor', 'sellingPricePerServingMinor', 'currency', 'ingredients', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'category', 'revisionNumber', 'servingsCount', 'prepLossPercentBps', 'finalUsableQtyScaled', 'usableUnit', 'packagingCostMinor', 'laborCostMinor', 'energyCostMinor', 'transportCostMinor', 'overheadCostMinor', 'sellingPricePerServingMinor', 'currency', 'ingredients', 'revisionNotes', 'createdAt', 'updatedAt']) &&
+        isValidRecipe(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(recipeId) &&
+        isValidRecipe(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'revisionNumber', 'servingsCount', 'prepLossPercentBps', 'finalUsableQtyScaled', 'usableUnit', 'packagingCostMinor', 'laborCostMinor', 'energyCostMinor', 'transportCostMinor', 'overheadCostMinor', 'sellingPricePerServingMinor', 'currency', 'ingredients', 'revisionNotes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(recipeId);
+    }
+
+    match /users/{userId}/productionRuns/{runId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(runId);
+      allow create: if isOwner(userId) && isValidId(runId) &&
+        incoming().keys().hasAll(['userId', 'recipeId', 'recipeName', 'plannedQtyScaled', 'actualQtyScaled', 'theoreticalConsumedCostMinor', 'actualConsumedCostMinor', 'returnedCostMinor', 'wasteCostMinor', 'damagedQtyScaled', 'runDateMillis', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'recipeId', 'recipeName', 'projectId', 'plannedQtyScaled', 'actualQtyScaled', 'theoreticalConsumedCostMinor', 'actualConsumedCostMinor', 'returnedCostMinor', 'wasteCostMinor', 'damagedQtyScaled', 'lossReason', 'runDateMillis', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidProductionRun(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(runId) &&
+        isValidProductionRun(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['recipeId', 'recipeName', 'projectId', 'plannedQtyScaled', 'actualQtyScaled', 'theoreticalConsumedCostMinor', 'actualConsumedCostMinor', 'returnedCostMinor', 'wasteCostMinor', 'damagedQtyScaled', 'lossReason', 'runDateMillis', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(runId);
+    }
+
+    match /users/{userId}/cateringCostings/{costingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(costingId);
+      allow create: if isOwner(userId) && isValidId(costingId) &&
+        incoming().keys().hasAll(['userId', 'contractTitle', 'beneficiariesCount', 'mealsPerDay', 'operatingDays', 'sellingPricePerMealMinor', 'foodCostPerMealMinor', 'packagingCostPerMealMinor', 'laborCostTotalMinor', 'transportCostTotalMinor', 'fuelCostTotalMinor', 'utilitiesCostTotalMinor', 'managementOverheadMinor', 'otherDirectCostMinor', 'collectionLagDays', 'currency', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'contractTitle', 'projectId', 'beneficiariesCount', 'mealsPerDay', 'operatingDays', 'sellingPricePerMealMinor', 'foodCostPerMealMinor', 'packagingCostPerMealMinor', 'laborCostTotalMinor', 'transportCostTotalMinor', 'fuelCostTotalMinor', 'utilitiesCostTotalMinor', 'managementOverheadMinor', 'otherDirectCostMinor', 'collectionLagDays', 'currency', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidCateringCosting(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(costingId) &&
+        isValidCateringCosting(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['contractTitle', 'projectId', 'beneficiariesCount', 'mealsPerDay', 'operatingDays', 'sellingPricePerMealMinor', 'foodCostPerMealMinor', 'packagingCostPerMealMinor', 'laborCostTotalMinor', 'transportCostTotalMinor', 'fuelCostTotalMinor', 'utilitiesCostTotalMinor', 'managementOverheadMinor', 'otherDirectCostMinor', 'collectionLagDays', 'currency', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(costingId);
+    }
+
+    match /users/{userId}/exportCostings/{exportId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(exportId);
+      allow create: if isOwner(userId) && isValidId(exportId) &&
+        incoming().keys().hasAll(['userId', 'shipmentName', 'cropName', 'incoterm', 'grossPurchasedKgScaled', 'rejectedKgScaled', 'purchaseCostMinor', 'harvestingCostMinor', 'sortingGradingCostMinor', 'washingTreatmentLabCostMinor', 'packagingCostMinor', 'storageRefrigCostMinor', 'internalTransportCostMinor', 'customsClearanceCostMinor', 'shippingCostMinor', 'insuranceCostMinor', 'bankFeesCostMinor', 'exportDocsOtherCostMinor', 'sellingCurrency', 'exchangeRateToEgpScaled', 'exchangeRateDateMillis', 'sellingPricePerTonForeignMinor', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'shipmentName', 'cropName', 'incoterm', 'projectId', 'grossPurchasedKgScaled', 'rejectedKgScaled', 'purchaseCostMinor', 'harvestingCostMinor', 'sortingGradingCostMinor', 'washingTreatmentLabCostMinor', 'packagingCostMinor', 'storageRefrigCostMinor', 'internalTransportCostMinor', 'customsClearanceCostMinor', 'shippingCostMinor', 'insuranceCostMinor', 'bankFeesCostMinor', 'exportDocsOtherCostMinor', 'sellingCurrency', 'exchangeRateToEgpScaled', 'exchangeRateDateMillis', 'sellingPricePerTonForeignMinor', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidExportCosting(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(exportId) &&
+        isValidExportCosting(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['shipmentName', 'cropName', 'incoterm', 'projectId', 'grossPurchasedKgScaled', 'rejectedKgScaled', 'purchaseCostMinor', 'harvestingCostMinor', 'sortingGradingCostMinor', 'washingTreatmentLabCostMinor', 'packagingCostMinor', 'storageRefrigCostMinor', 'internalTransportCostMinor', 'customsClearanceCostMinor', 'shippingCostMinor', 'insuranceCostMinor', 'bankFeesCostMinor', 'exportDocsOtherCostMinor', 'sellingCurrency', 'exchangeRateToEgpScaled', 'exchangeRateDateMillis', 'sellingPricePerTonForeignMinor', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(exportId);
+    }
+
+    match /users/{userId}/auditLogs/{logId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow create: if isOwner(userId) && isValidId(logId) &&
+        incoming().keys().hasAll(['userId', 'action', 'entityType', 'entityId', 'summary', 'performedByEmail', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'action', 'entityType', 'entityId', 'summary', 'beforeSnapshot', 'afterSnapshot', 'performedByEmail', 'createdAt']) &&
+        isValidAuditLog(incoming(), userId);
+      allow update, delete: if false;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow create: if isOwner(userId) && isValidId(settingId) &&
+        incoming().keys().hasAll(['userId', 'defaultCurrency', 'lowCashAlertThresholdMinor', 'upcomingDueDays', 'wasteAlertPercentBps', 'alertsEnabled', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'defaultCurrency', 'lowCashAlertThresholdMinor', 'upcomingDueDays', 'wasteAlertPercentBps', 'alertsEnabled', 'createdAt', 'updatedAt']) &&
+        isValidUserSettings(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(settingId) &&
+        isValidUserSettings(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['defaultCurrency', 'lowCashAlertThresholdMinor', 'upcomingDueDays', 'wasteAlertPercentBps', 'alertsEnabled', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+  }
+}

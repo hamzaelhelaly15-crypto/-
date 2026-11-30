@@ -1,0 +1,851 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.core.MoneyMath
+import com.example.data.model.AssetCategory
+import com.example.data.model.AssetRecord
+import com.example.data.model.FinancialAccount
+import com.example.data.model.FinancialScope
+import com.example.data.model.LiabilityCategory
+import com.example.data.model.LiabilityRecord
+import com.example.data.model.LiabilityStatus
+import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentSchedule
+import com.example.data.model.RiskLevel
+import com.example.domain.DebtPriorityItem
+import com.example.ui.components.ConfirmSensitiveActionDialog
+import com.example.ui.components.DatePickerField
+import com.example.ui.components.DropdownSelectorField
+import com.example.ui.components.EmptyFinanceState
+import com.example.ui.components.ExecutiveHeroBanner
+import com.example.ui.theme.BrightGold
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.LossRed
+import com.example.ui.theme.ProfitGreen
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.RoyalPurpleDeep
+import com.example.ui.viewmodel.FinanceDashboardBundle
+import com.example.ui.viewmodel.FinanceViewModel
+
+@Composable
+fun DebtsAndRestructuringScreen(
+    bundle: FinanceDashboardBundle,
+    viewModel: FinanceViewModel,
+    initialTab: Int = 0
+) {
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
+    var showAddLiability by remember { mutableStateOf(false) }
+    var showAddAsset by remember { mutableStateOf(false) }
+    var payingLiability by remember { mutableStateOf<LiabilityRecord?>(null) }
+    var deletingLiability by remember { mutableStateOf<LiabilityRecord?>(null) }
+    var deletingAsset by remember { mutableStateOf<AssetRecord?>(null) }
+
+    val prioritized = bundle.prioritizedDebts
+    val totalOwed = bundle.liabilities
+        .filter { it.status != LiabilityStatus.SETTLED.name }
+        .sumOf { it.remainingAmountMinor }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = selectedTab) {
+            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("سجل الديون") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("الجرد والأصول") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("إعادة الهيكلة") })
+        }
+
+        when (selectedTab) {
+            0 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ExecutiveHeroBanner(
+                            title = "سجل الديون والالتزامات والشيكات",
+                            subtitle = "مرتبة تلقائياً حسب المخاطر القانونية وتاريخ الاستحقاق",
+                            primaryMetricLabel = "إجمالي الالتزامات المتبقية",
+                            primaryMetricValue = MoneyMath.formatMoney(totalOwed),
+                            secondaryMetricLabel = "السيولة النقدية المتاحة للسداد",
+                            secondaryMetricValue = MoneyMath.formatMoney(bundle.overview.totalCashAvailableMinor)
+                        )
+                    }
+                    item {
+                        Button(
+                            onClick = { showAddLiability = true },
+                            modifier = Modifier.fillMaxWidth().testTag("add_liability_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تسجيل دين / قسط / شيك / كمبيالة")
+                        }
+                    }
+                    if (prioritized.isEmpty() && bundle.liabilities.isEmpty()) {
+                        item {
+                            EmptyFinanceState(
+                                icon = Icons.Default.ReceiptLong,
+                                title = "لا توجد التزامات أو ديون مسجلة",
+                                description = "سجّل الديون الشخصية أو التزامات الشركة والشيكات وأرصدة الموردين لترتيب أولويات السداد.",
+                                actionLabel = "إضافة أول التزام",
+                                onAction = { showAddLiability = true }
+                            )
+                        }
+                    } else {
+                        items(prioritized, key = { it.liability.id }) { item ->
+                            LiabilityPriorityCard(
+                                item = item,
+                                onPay = { payingLiability = item.liability },
+                                onDelete = { deletingLiability = item.liability }
+                            )
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ExecutiveHeroBanner(
+                            title = "الجرد المالي الأولي والأصول",
+                            subtitle = "المستحقات، المخزون، المعدات، المركبات، والأصول المملوكة",
+                            primaryMetricLabel = "إجمالي الأصول غير النقدية",
+                            primaryMetricValue = MoneyMath.formatMoney(bundle.assets.sumOf { it.valueMinor }),
+                            secondaryMetricLabel = "إجمالي الأصول الكلي (مع النقدية)",
+                            secondaryMetricValue = MoneyMath.formatMoney(bundle.overview.totalAssetsMinor)
+                        )
+                    }
+                    item {
+                        Button(
+                            onClick = { showAddAsset = true },
+                            modifier = Modifier.fillMaxWidth().testTag("add_asset_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إضافة أصل أو مستحقات جديدة")
+                        }
+                    }
+                    if (bundle.assets.isEmpty()) {
+                        item {
+                            EmptyFinanceState(
+                                icon = Icons.Default.Inventory2,
+                                title = "سجل الأصول فارغ",
+                                description = "أضف مستحقات العملاء أو المخزون أو المعدات أو المركبات مع تحديد الملكية (شخصي / شركة).",
+                                actionLabel = "إضافة أصل",
+                                onAction = { showAddAsset = true }
+                            )
+                        }
+                    } else {
+                        items(bundle.assets, key = { it.id }) { asset ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(asset.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            "${AssetCategory.safeValueOf(asset.category).arabicLabel} • ${FinancialScope.safeValueOf(asset.scope).arabicLabel}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            "الموقع: ${asset.locationOrAccount} • التقييم: ${MoneyMath.formatDate(asset.valuationDateMillis)}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            MoneyMath.formatMoney(asset.valueMinor, asset.currency),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ElectricBlue
+                                        )
+                                        IconButton(onClick = { deletingAsset = asset }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "حذف الأصل", tint = LossRed)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
+                val plans = bundle.restructuringPlans
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = RoyalPurpleDeep)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        "مساعد إعادة هيكلة الديون والسيولة",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = RoyalPurpleDeep
+                                    )
+                                }
+                                Text(
+                                    "تحسب الخطط من بياناتك الفعلية فقط حسب: المخاطر القانونية، التأخير، أثر التوقف التشغيلي، الغرامات، السيولة المتاحة، وقابلية التفاوض.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    if (plans.isEmpty()) {
+                        item {
+                            EmptyFinanceState(
+                                icon = Icons.Default.AutoFixHigh,
+                                title = "لا توجد التزامات لإعادة هيكلتها",
+                                description = "عند تسجيل الالتزامات والحسابات النقدية، سيُنشئ النظام تلقائياً 5 سيناريوهات واقعية للسداد دون استنزاف السيولة."
+                            )
+                        }
+                    } else {
+                        items(plans, key = { it.id }) { plan ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(plan.titleAr, style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                plan.horizonAr,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(plan.strategySummaryAr, style = MaterialTheme.typography.bodySmall)
+                                    HorizontalDivider()
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("السيولة المتاحة للخطة:", style = MaterialTheme.typography.bodySmall)
+                                        Text(MoneyMath.formatMoney(plan.startingCashMinor), fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("إجمالي السداد المقترح:", style = MaterialTheme.typography.bodySmall)
+                                        Text(MoneyMath.formatMoney(plan.totalPlannedPaymentsMinor), fontWeight = FontWeight.Bold, color = RoyalPurple)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("السيولة المتوقعة بعد التنفيذ:", style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            MoneyMath.formatMoney(plan.expectedRemainingCashMinor),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (plan.expectedRemainingCashMinor >= 0L) ProfitGreen else LossRed
+                                        )
+                                    }
+                                    plan.allocations.forEach { alloc ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text("${alloc.title} (${alloc.creditorName})", style = MaterialTheme.typography.labelLarge)
+                                                    Text(MoneyMath.formatMoney(alloc.plannedPaymentMinor), fontWeight = FontWeight.Bold, color = ElectricBlue)
+                                                }
+                                                Text(
+                                                    "${alloc.noteAr} • المتبقي بعد الدفعة: ${MoneyMath.formatMoney(alloc.remainingAfterPaymentMinor)}",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddLiability) {
+        LiabilityEditorDialog(
+            onSave = {
+                viewModel.saveLiability(it)
+                showAddLiability = false
+            },
+            onDismiss = { showAddLiability = false }
+        )
+    }
+
+    if (showAddAsset) {
+        AssetEditorDialog(
+            onSave = {
+                viewModel.saveAsset(it)
+                showAddAsset = false
+            },
+            onDismiss = { showAddAsset = false }
+        )
+    }
+
+    payingLiability?.let { liab ->
+        RecordDebtPaymentDialog(
+            liability = liab,
+            accounts = bundle.accounts.filter { !it.archived },
+            onConfirm = { acc, amount, method, notes ->
+                viewModel.recordLiabilityPayment(liab, acc, amount, method, notes)
+                payingLiability = null
+            },
+            onDismiss = { payingLiability = null }
+        )
+    }
+
+    deletingLiability?.let { target ->
+        ConfirmSensitiveActionDialog(
+            title = "تأكيد حذف الالتزام",
+            message = "هل تريد حذف الالتزام (${target.title})؟ سيتم تسجيل الحذف في سجل التدقيق.",
+            onConfirm = {
+                viewModel.deleteLiability(target)
+                deletingLiability = null
+            },
+            onDismiss = { deletingLiability = null }
+        )
+    }
+
+    deletingAsset?.let { target ->
+        ConfirmSensitiveActionDialog(
+            title = "تأكيد حذف الأصل",
+            message = "هل تريد حذف الأصل (${target.name}) من الجرد؟",
+            onConfirm = {
+                viewModel.deleteAsset(target)
+                deletingAsset = null
+            },
+            onDismiss = { deletingAsset = null }
+        )
+    }
+}
+
+@Composable
+private fun LiabilityPriorityCard(
+    item: DebtPriorityItem,
+    onPay: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val l = item.liability
+    val risk = RiskLevel.safeValueOf(l.riskLevel)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(l.title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${l.creditorName} • ${LiabilityCategory.safeValueOf(l.category).arabicLabel} • ${FinancialScope.safeValueOf(l.scope).arabicLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    color = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed.copy(alpha = 0.14f) else BrightGold.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (item.isOverdue) "متأخر" else risk.arabicLabel,
+                        color = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else RoyalPurpleDeep,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("الأصلي: ${MoneyMath.formatMoney(l.originalAmountMinor, l.currency)}", style = MaterialTheme.typography.bodySmall)
+                Text("المدفوع: ${MoneyMath.formatMoney(l.paidAmountMinor, l.currency)}", style = MaterialTheme.typography.bodySmall, color = ProfitGreen)
+                Text("المتبقي: ${MoneyMath.formatMoney(l.remainingAmountMinor, l.currency)}", style = MaterialTheme.typography.labelLarge, color = LossRed)
+            }
+
+            Text(
+                "الاستحقاق: ${MoneyMath.formatDate(l.dueDateMillis)} • الأولوية (${item.priorityScore}): ${item.priorityReasonAr}",
+                style = MaterialTheme.typography.bodySmall,
+                color = ElectricBlue
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onPay,
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                    modifier = Modifier.testTag("pay_debt_btn_${l.id}")
+                ) {
+                    Icon(Icons.Default.Payments, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("سداد جزئي / كلي")
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "حذف الالتزام", tint = LossRed)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RecordDebtPaymentDialog(
+    liability: LiabilityRecord,
+    accounts: List<FinancialAccount>,
+    onConfirm: (FinancialAccount, Long, String, String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedAccount by remember { mutableStateOf(accounts.firstOrNull()) }
+    var amountText by remember { mutableStateOf(MoneyMath.formatMoneyPlain(liability.remainingAmountMinor).replace(",", "")) }
+    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val parsedAmount = MoneyMath.parseToMinor(amountText) ?: 0L
+    val cashAfter = (selectedAccount?.currentBalanceMinor ?: 0L) - parsedAmount
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("سداد التزام: ${liability.title}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("المتبقي حالياً: ${MoneyMath.formatMoney(liability.remainingAmountMinor, liability.currency)}", fontWeight = FontWeight.Bold)
+                if (accounts.isEmpty()) {
+                    Text("يجب إضافة حساب خزينة أو بنك أولاً لتنفيذ السداد.", color = LossRed)
+                } else {
+                    DropdownSelectorField(
+                        label = "الدفع من حساب",
+                        selectedText = selectedAccount?.name ?: "اختر الحساب",
+                        options = accounts.map { it to "${it.name} (${MoneyMath.formatMoney(it.currentBalanceMinor, it.currency)})" },
+                        onSelected = { selectedAccount = it }
+                    )
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("مبلغ الدفعة *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        color = if (cashAfter >= 0L) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "رصيد الحساب بعد السداد: ${MoneyMath.formatMoney(cashAfter, selectedAccount?.currency ?: "EGP")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    DropdownSelectorField(
+                        label = "طريقة الدفع",
+                        selectedText = method.arabicLabel,
+                        options = PaymentMethod.entries.map { it to it.arabicLabel },
+                        onSelected = { method = it }
+                    )
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("ملاحظات السداد") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (error != null) Text(error.orEmpty(), color = LossRed, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = accounts.isNotEmpty(),
+                onClick = {
+                    val acc = selectedAccount
+                    val amt = MoneyMath.parseToMinor(amountText)
+                    if (acc == null || amt == null || amt <= 0L) {
+                        error = "أدخل مبلغاً صحيحاً"
+                    } else if (amt > liability.remainingAmountMinor) {
+                        error = "المبلغ أكبر من الرصيد المتبقي على الالتزام"
+                    } else {
+                        onConfirm(acc, amt, method.name, notes.ifBlank { null })
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+            ) { Text("تأكيد السداد") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@Composable
+fun AssetEditorDialog(
+    onSave: (AssetRecord) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(AssetCategory.CUSTOMER_RECEIVABLE) }
+    var scope by remember { mutableStateOf(FinancialScope.COMPANY) }
+    var valueText by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf("EGP") }
+    var location by remember { mutableStateOf("") }
+    var dateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إضافة أصل للجرد المالي") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الأصل *") }, modifier = Modifier.fillMaxWidth())
+                DropdownSelectorField(
+                    label = "فئة الأصل",
+                    selectedText = category.arabicLabel,
+                    options = AssetCategory.entries.map { it to it.arabicLabel },
+                    onSelected = { category = it }
+                )
+                DropdownSelectorField(
+                    label = "الملكية",
+                    selectedText = scope.arabicLabel,
+                    options = FinancialScope.entries.map { it to it.arabicLabel },
+                    onSelected = { scope = it }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = valueText,
+                        onValueChange = { valueText = it },
+                        label = { Text("القيمة الحالية *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(2f)
+                    )
+                    OutlinedTextField(
+                        value = currency,
+                        onValueChange = { currency = it.uppercase() },
+                        label = { Text("العملة") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("الموقع / الجهة") }, modifier = Modifier.fillMaxWidth())
+                DatePickerField(label = "تاريخ التقييم", dateMillis = dateMillis, onDateSelected = { dateMillis = it })
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات ومستندات") }, modifier = Modifier.fillMaxWidth())
+                if (error != null) Text(error.orEmpty(), color = LossRed, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val v = MoneyMath.parseToMinor(valueText)
+                    if (name.isBlank() || v == null || v < 0L) {
+                        error = "يرجى إدخال اسم الأصل وقيمة صحيحة"
+                    } else {
+                        onSave(
+                            AssetRecord(
+                                name = name.trim(),
+                                category = category.name,
+                                scope = scope.name,
+                                valueMinor = v,
+                                currency = currency.ifBlank { "EGP" },
+                                locationOrAccount = location.ifBlank { "المقر الرئيسي" },
+                                valuationDateMillis = dateMillis,
+                                notes = notes.ifBlank { null }
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+            ) { Text("حفظ الأصل") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun LiabilityEditorDialog(
+    onSave: (LiabilityRecord) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var creditor by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(LiabilityCategory.COMPANY_DEBT) }
+    var scope by remember { mutableStateOf(FinancialScope.COMPANY) }
+    var origText by remember { mutableStateOf("") }
+    var paidText by remember { mutableStateOf("0") }
+    var dueMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 7L * 86_400_000L) }
+    var schedule by remember { mutableStateOf(PaymentSchedule.ONE_TIME) }
+    var risk by remember { mutableStateOf(RiskLevel.MEDIUM) }
+    var negotiable by remember { mutableStateOf(true) }
+    var penaltyPctText by remember { mutableStateOf("0") }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تسجيل دين / التزام مالي") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("بيان الالتزام *") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = creditor, onValueChange = { creditor = it }, label = { Text("الدائن / المستفيد *") }, modifier = Modifier.fillMaxWidth())
+                DropdownSelectorField(
+                    label = "الفئة",
+                    selectedText = category.arabicLabel,
+                    options = LiabilityCategory.entries.map { it to it.arabicLabel },
+                    onSelected = { category = it }
+                )
+                DropdownSelectorField(
+                    label = "المسؤولية",
+                    selectedText = scope.arabicLabel,
+                    options = FinancialScope.entries.map { it to it.arabicLabel },
+                    onSelected = { scope = it }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = origText,
+                        onValueChange = { origText = it },
+                        label = { Text("المبلغ الأصلي *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = paidText,
+                        onValueChange = { paidText = it },
+                        label = { Text("المدفوع سابقاً") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                DatePickerField(label = "تاريخ الاستحقاق", dateMillis = dueMillis, onDateSelected = { dueMillis = it })
+                DropdownSelectorField(
+                    label = "جدول السداد",
+                    selectedText = schedule.arabicLabel,
+                    options = PaymentSchedule.entries.map { it to it.arabicLabel },
+                    onSelected = { schedule = it }
+                )
+                DropdownSelectorField(
+                    label = "مستوى المخاطر القانونية/التشغيلية",
+                    selectedText = risk.arabicLabel,
+                    options = RiskLevel.entries.map { it to it.arabicLabel },
+                    onSelected = { risk = it }
+                )
+                OutlinedTextField(
+                    value = penaltyPctText,
+                    onValueChange = { penaltyPctText = it },
+                    label = { Text("نسبة الفائدة/الغرامة %") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = negotiable, onCheckedChange = { negotiable = it })
+                    Text("قابل للتفاوض وإعادة الجدولة")
+                }
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات ومستندات") }, modifier = Modifier.fillMaxWidth())
+                if (error != null) Text(error.orEmpty(), color = LossRed, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val orig = MoneyMath.parseToMinor(origText)
+                    val paid = MoneyMath.parseToMinor(paidText.ifBlank { "0" }) ?: 0L
+                    val penaltyBps = MoneyMath.parsePercentToBps(penaltyPctText.ifBlank { "0" }) ?: 0L
+                    if (title.isBlank() || creditor.isBlank() || orig == null || orig <= 0L) {
+                        error = "يرجى إدخال البيان والدائن والمبلغ الأصلي"
+                    } else if (paid > orig) {
+                        error = "المدفوع سابقاً لا يمكن أن يتجاوز المبلغ الأصلي"
+                    } else {
+                        onSave(
+                            LiabilityRecord(
+                                title = title.trim(),
+                                creditorName = creditor.trim(),
+                                category = category.name,
+                                scope = scope.name,
+                                originalAmountMinor = orig,
+                                paidAmountMinor = paid,
+                                remainingAmountMinor = orig - paid,
+                                dueDateMillis = dueMillis,
+                                paymentSchedule = schedule.name,
+                                riskLevel = risk.name,
+                                negotiable = negotiable,
+                                penaltyRateBps = penaltyBps,
+                                notes = notes.ifBlank { null }
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+            ) { Text("حفظ الالتزام") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun GuidedInitialInventoryDialog(
+    viewModel: FinanceViewModel,
+    onDismiss: () -> Unit
+) {
+    var step by remember { mutableIntStateOf(1) }
+    var showAccountForm by remember { mutableStateOf(false) }
+    var showAssetForm by remember { mutableStateOf(false) }
+    var showLiabilityForm by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("معالج الجرد المالي الأولي (الخطوة $step من 3)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when (step) {
+                    1 -> {
+                        Text("الخطوة 1: سجّل الخزائن النقدية والحسابات البنكية والمحافظ الإلكترونية (شخصي وشركة) بأرصدتها الافتتاحية الحقيقية.")
+                        Button(onClick = { showAccountForm = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("+ إضافة خزينة / حساب بنكي / محفظة")
+                        }
+                    }
+                    2 -> {
+                        Text("الخطوة 2: سجّل الأصول الأخرى والمستحقات لدى العملاء والأفراد والمخزون والمعدات والمركبات.")
+                        Button(onClick = { showAssetForm = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("+ إضافة أصل أو مستحقات")
+                        }
+                    }
+                    else -> {
+                        Text("الخطوة 3: سجّل جميع الديون والالتزامات، أرصدة الموردين، الدفعات المقدمة، القروض، الشيكات، والكمبيالات.")
+                        Button(onClick = { showLiabilityForm = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("+ إضافة التزام أو شيك أو دين")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (step > 1) {
+                    OutlinedButton(onClick = { step-- }) { Text("السابق") }
+                }
+                Button(
+                    onClick = { if (step < 3) step++ else onDismiss() },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                ) {
+                    Text(if (step < 3) "التالي" else "إنهاء الجرد")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إغلاق") }
+        }
+    )
+
+    if (showAccountForm) {
+        AccountEditorDialog(
+            defaultScope = FinancialScope.COMPANY,
+            initial = null,
+            onSave = { viewModel.saveAccount(it); showAccountForm = false },
+            onDismiss = { showAccountForm = false }
+        )
+    }
+    if (showAssetForm) {
+        AssetEditorDialog(
+            onSave = { viewModel.saveAsset(it); showAssetForm = false },
+            onDismiss = { showAssetForm = false }
+        )
+    }
+    if (showLiabilityForm) {
+        LiabilityEditorDialog(
+            onSave = { viewModel.saveLiability(it); showLiabilityForm = false },
+            onDismiss = { showLiabilityForm = false }
+        )
+    }
+}

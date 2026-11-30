@@ -1,0 +1,567 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.core.MoneyMath
+import com.example.data.model.ContactRecord
+import com.example.data.model.ContactType
+import com.example.data.model.FinancialScope
+import com.example.data.model.ProjectCategory
+import com.example.data.model.ProjectRecord
+import com.example.data.model.ProjectStatus
+import com.example.data.model.TransactionRecord
+import com.example.data.model.TransactionType
+import com.example.ui.components.ConfirmSensitiveActionDialog
+import com.example.ui.components.DatePickerField
+import com.example.ui.components.DropdownSelectorField
+import com.example.ui.components.EmptyFinanceState
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.LossRed
+import com.example.ui.theme.ProfitGreen
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.RoyalPurpleDeep
+import com.example.ui.viewmodel.FinanceDashboardBundle
+import com.example.ui.viewmodel.FinanceViewModel
+
+@Composable
+fun ContactsScreen(
+    bundle: FinanceDashboardBundle,
+    viewModel: FinanceViewModel
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var statementContact by remember { mutableStateOf<ContactRecord?>(null) }
+    var deletingContact by remember { mutableStateOf<ContactRecord?>(null) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleLarge, color = RoyalPurpleDeep)
+                    Text("${bundle.contacts.size} جهة مسجلة", style = MaterialTheme.typography.bodySmall)
+                }
+                Button(
+                    onClick = { showAddDialog = true },
+                    modifier = Modifier.testTag("add_contact_btn"),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("جهة جديدة")
+                }
+            }
+        }
+
+        if (bundle.contacts.isEmpty()) {
+            item {
+                EmptyFinanceState(
+                    icon = Icons.Default.Groups,
+                    title = "لا يوجد عملاء أو موردون مسجلون",
+                    description = "سجّل العملاء، الموردين، جهات التعاقد، الأفراد، والبنوك مع الرصيد الافتتاحي وكشف الحساب.",
+                    actionLabel = "إضافة أول جهة تعامل",
+                    onAction = { showAddDialog = true }
+                )
+            }
+        } else {
+            items(bundle.contacts, key = { it.id }) { c ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(c.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${ContactType.safeValueOf(c.contactType).arabicLabel} • ${FinancialScope.safeValueOf(c.scope).arabicLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                MoneyMath.formatMoney(c.remainingBalanceMinor, c.currency),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (c.remainingBalanceMinor >= 0L) ProfitGreen else LossRed
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("افتتاحي: ${MoneyMath.formatMoney(c.openingBalanceMinor)}", style = MaterialTheme.typography.bodySmall)
+                            Text("فواتير: ${MoneyMath.formatMoney(c.totalInvoicedMinor)}", style = MaterialTheme.typography.bodySmall)
+                            Text("مدفوع: ${MoneyMath.formatMoney(c.totalPaidMinor)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = { statementContact = c }) { Text("كشف الحساب التفصيلي") }
+                            IconButton(onClick = { deletingContact = c }) {
+                                Icon(Icons.Default.Delete, contentDescription = "حذف الجهة", tint = LossRed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        ContactEditorDialog(
+            onSave = {
+                viewModel.saveContact(it)
+                showAddDialog = false
+            },
+            onDismiss = { showAddDialog = false }
+        )
+    }
+
+    statementContact?.let { c ->
+        ContactStatementDialog(
+            contact = c,
+            transactions = bundle.transactions.filter { it.contactId == c.id },
+            onDismiss = { statementContact = null }
+        )
+    }
+
+    deletingContact?.let { target ->
+        ConfirmSensitiveActionDialog(
+            title = "تأكيد حذف جهة التعامل",
+            message = "هل تريد حذف (${target.name})؟",
+            onConfirm = {
+                viewModel.deleteContact(target)
+                deletingContact = null
+            },
+            onDismiss = { deletingContact = null }
+        )
+    }
+}
+
+@Composable
+fun ProjectsScreen(
+    bundle: FinanceDashboardBundle,
+    viewModel: FinanceViewModel
+) {
+    var showAddProject by remember { mutableStateOf(false) }
+    var deletingProject by remember { mutableStateOf<ProjectRecord?>(null) }
+
+    val summaries = bundle.projectSummaries
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("المشروعات والعقود", style = MaterialTheme.typography.titleLarge, color = RoyalPurpleDeep)
+                    Text("${summaries.size} مشروع / عقد مسجل", style = MaterialTheme.typography.bodySmall)
+                }
+                Button(
+                    onClick = { showAddProject = true },
+                    modifier = Modifier.testTag("add_project_btn"),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("مشروع جديد")
+                }
+            }
+        }
+
+        if (summaries.isEmpty()) {
+            item {
+                EmptyFinanceState(
+                    icon = Icons.Default.Work,
+                    title = "لا توجد مشروعات أو عقود نشطة",
+                    description = "سجّل عقود التغذية المدرسية والمؤسسية وتوريد الأغذية وتصدير الحاصلات لمتابعة الإيراد والتكلفة والربحية والتدفق النقدي لكل عقد.",
+                    actionLabel = "إضافة أول مشروع",
+                    onAction = { showAddProject = true }
+                )
+            }
+        } else {
+            items(summaries, key = { it.project.id }) { ps ->
+                val p = ps.project
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(p.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${ProjectCategory.safeValueOf(p.category).arabicLabel} • العميل: ${p.clientName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    ProjectStatus.safeValueOf(p.status).arabicLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("قيمة العقد:", style = MaterialTheme.typography.bodySmall)
+                            Text(MoneyMath.formatMoney(p.contractValueMinor, p.currency), fontWeight = FontWeight.Bold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("المتحصلات / الإيرادات:", style = MaterialTheme.typography.bodySmall)
+                            Text(MoneyMath.formatMoney(ps.inflowsMinor, p.currency), color = ProfitGreen, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("المصروفات والتكاليف:", style = MaterialTheme.typography.bodySmall)
+                            Text(MoneyMath.formatMoney(ps.outflowsMinor, p.currency), color = LossRed, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("صافي الربح / التدفق:", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${MoneyMath.formatMoney(ps.netProfitMinor, p.currency)} (${MoneyMath.formatPercentFromBps(ps.profitMarginBps)})",
+                                color = if (ps.netProfitMinor >= 0L) ProfitGreen else LossRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("المتبقي للتحصيل:", style = MaterialTheme.typography.bodySmall)
+                            Text(MoneyMath.formatMoney(ps.remainingReceivableMinor, p.currency), color = ElectricBlue)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${MoneyMath.formatDate(p.startDateMillis)} - ${MoneyMath.formatDate(p.endDateMillis)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            IconButton(onClick = { deletingProject = p }) {
+                                Icon(Icons.Default.Delete, contentDescription = "حذف المشروع", tint = LossRed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddProject) {
+        ProjectEditorDialog(
+            contacts = bundle.contacts,
+            onSave = {
+                viewModel.saveProject(it)
+                showAddProject = false
+            },
+            onDismiss = { showAddProject = false }
+        )
+    }
+
+    deletingProject?.let { target ->
+        ConfirmSensitiveActionDialog(
+            title = "تأكيد حذف المشروع",
+            message = "هل تريد حذف المشروع (${target.name})؟",
+            onConfirm = {
+                viewModel.deleteProject(target)
+                deletingProject = null
+            },
+            onDismiss = { deletingProject = null }
+        )
+    }
+}
+
+@Composable
+private fun ContactEditorDialog(
+    onSave: (ContactRecord) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var contactType by remember { mutableStateOf(ContactType.CUSTOMER) }
+    var scope by remember { mutableStateOf(FinancialScope.COMPANY) }
+    var phone by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var openingText by remember { mutableStateOf("0") }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إضافة عميل / مورد / جهة") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("الاسم *") }, modifier = Modifier.fillMaxWidth())
+                DropdownSelectorField(
+                    label = "النوع",
+                    selectedText = contactType.arabicLabel,
+                    options = ContactType.entries.map { it to it.arabicLabel },
+                    onSelected = { contactType = it }
+                )
+                DropdownSelectorField(
+                    label = "النطاق",
+                    selectedText = scope.arabicLabel,
+                    options = FinancialScope.entries.map { it to it.arabicLabel },
+                    onSelected = { scope = it }
+                )
+                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("الهاتف") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("العنوان") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = openingText,
+                    onValueChange = { openingText = it },
+                    label = { Text("الرصيد الافتتاحي (موجب=لنا / سالب=علينا)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات") }, modifier = Modifier.fillMaxWidth())
+                if (error != null) Text(error.orEmpty(), color = LossRed, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val op = MoneyMath.parseToMinor(openingText.ifBlank { "0" })
+                    if (name.isBlank() || op == null) {
+                        error = "أدخل الاسم والرصيد الافتتاحي بشكل صحيح"
+                    } else {
+                        onSave(
+                            ContactRecord(
+                                name = name.trim(),
+                                contactType = contactType.name,
+                                scope = scope.name,
+                                phone = phone.ifBlank { null },
+                                address = address.ifBlank { null },
+                                openingBalanceMinor = op,
+                                remainingBalanceMinor = op,
+                                notes = notes.ifBlank { null }
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+            ) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+private fun ContactStatementDialog(
+    contact: ContactRecord,
+    transactions: List<TransactionRecord>,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("كشف حساب: ${contact.name}") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("النوع: ${ContactType.safeValueOf(contact.contactType).arabicLabel}")
+                Text("الرصيد الافتتاحي: ${MoneyMath.formatMoney(contact.openingBalanceMinor, contact.currency)}")
+                Text("إجمالي الفواتير: ${MoneyMath.formatMoney(contact.totalInvoicedMinor, contact.currency)}")
+                Text("إجمالي المدفوع/المحصل: ${MoneyMath.formatMoney(contact.totalPaidMinor, contact.currency)}")
+                Text(
+                    "الرصيد المتبقي: ${MoneyMath.formatMoney(contact.remainingBalanceMinor, contact.currency)}",
+                    fontWeight = FontWeight.Bold,
+                    color = RoyalPurpleDeep
+                )
+                HorizontalDivider()
+                if (transactions.isEmpty()) {
+                    Text("لا توجد حركات مسجلة لهذه الجهة.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    transactions.forEach { tx ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(tx.description, style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "${MoneyMath.formatDate(tx.txDateMillis)} • ${TransactionType.safeValueOf(tx.txType).arabicLabel} • ${MoneyMath.formatMoney(tx.amountMinor, tx.currency)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+    )
+}
+
+@Composable
+private fun ProjectEditorDialog(
+    contacts: List<ContactRecord>,
+    onSave: (ProjectRecord) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(ProjectCategory.SCHOOL_FEEDING) }
+    var selectedClient by remember { mutableStateOf(contacts.firstOrNull()) }
+    var clientName by remember { mutableStateOf("") }
+    var contractRef by remember { mutableStateOf("") }
+    var valueText by remember { mutableStateOf("") }
+    var directBudgetText by remember { mutableStateOf("0") }
+    var indirectBudgetText by remember { mutableStateOf("0") }
+    var startMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var endMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 90L * 86_400_000L) }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إضافة مشروع / عقد جديد") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم المشروع / العقد *") }, modifier = Modifier.fillMaxWidth())
+                DropdownSelectorField(
+                    label = "فئة المشروع",
+                    selectedText = category.arabicLabel,
+                    options = ProjectCategory.entries.map { it to it.arabicLabel },
+                    onSelected = { category = it }
+                )
+                if (contacts.isNotEmpty()) {
+                    DropdownSelectorField(
+                        label = "العميل من السجل (اختياري)",
+                        selectedText = selectedClient?.name ?: "إدخال يدوي",
+                        options = listOf(null to "إدخال يدوي") + contacts.map { it to it.name },
+                        onSelected = {
+                            selectedClient = it
+                            if (it != null) clientName = it.name
+                        }
+                    )
+                }
+                OutlinedTextField(value = clientName, onValueChange = { clientName = it }, label = { Text("اسم العميل / الجهة المتعاقدة *") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = contractRef, onValueChange = { contractRef = it }, label = { Text("رقم / مرجع العقد") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = valueText,
+                    onValueChange = { valueText = it },
+                    label = { Text("قيمة العقد *") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = directBudgetText,
+                        onValueChange = { directBudgetText = it },
+                        label = { Text("موازنة مباشرة") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = indirectBudgetText,
+                        onValueChange = { indirectBudgetText = it },
+                        label = { Text("موازنة غير مباشرة") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                DatePickerField(label = "تاريخ البداية", dateMillis = startMillis, onDateSelected = { startMillis = it })
+                DatePickerField(label = "تاريخ الانتهاء", dateMillis = endMillis, onDateSelected = { endMillis = it })
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات العقد") }, modifier = Modifier.fillMaxWidth())
+                if (error != null) Text(error.orEmpty(), color = LossRed, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val valMinor = MoneyMath.parseToMinor(valueText)
+                    val dirMinor = MoneyMath.parseToMinor(directBudgetText.ifBlank { "0" }) ?: 0L
+                    val indMinor = MoneyMath.parseToMinor(indirectBudgetText.ifBlank { "0" }) ?: 0L
+                    if (name.isBlank() || clientName.isBlank() || valMinor == null || valMinor < 0L) {
+                        error = "أدخل اسم المشروع والعميل وقيمة العقد"
+                    } else {
+                        onSave(
+                            ProjectRecord(
+                                name = name.trim(),
+                                category = category.name,
+                                clientContactId = selectedClient?.id,
+                                clientName = clientName.trim(),
+                                contractReference = contractRef.ifBlank { null },
+                                startDateMillis = startMillis,
+                                endDateMillis = endMillis,
+                                contractValueMinor = valMinor,
+                                directCostBudgetMinor = dirMinor,
+                                indirectCostBudgetMinor = indMinor,
+                                notes = notes.ifBlank { null }
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+            ) { Text("حفظ المشروع") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
