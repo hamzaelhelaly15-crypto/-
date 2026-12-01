@@ -19,8 +19,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-      - name: Restore debug keystore
-        run: base64 -d debug.keystore.base64 > debug.keystore
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
       - name: Upload APK
