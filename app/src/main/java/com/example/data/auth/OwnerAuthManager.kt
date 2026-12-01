@@ -128,7 +128,7 @@ class OwnerAuthManager(
         credentialManager: CredentialManager
     ): OwnerAuthOutcome {
         val clientId = try {
-            activityContext.getString(R.string.default_web_client_id)
+            temp_web_client_id
         } catch (_: Exception) {
             return OwnerAuthOutcome.Failure("إعدادات Google Sign-In غير مكتملة في المشروع.")
         }
