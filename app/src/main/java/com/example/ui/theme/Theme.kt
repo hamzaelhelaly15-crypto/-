@@ -12,70 +12,46 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val LightColorScheme = lightColorScheme(
+private val NeonGlassColorScheme = darkColorScheme(
     primary = RoyalPurple,
     onPrimary = Color.White,
     primaryContainer = RoyalPurpleContainer,
     onPrimaryContainer = OnRoyalPurpleContainer,
     secondary = ElectricBlue,
-    onSecondary = Color.White,
+    onSecondary = Color(0xFF070A14),
     secondaryContainer = ElectricBlueContainer,
     onSecondaryContainer = OnElectricBlueContainer,
     tertiary = ElegantGold,
-    onTertiary = Color.White,
+    onTertiary = Color(0xFF070A14),
     tertiaryContainer = GoldContainer,
     onTertiaryContainer = OnGoldContainer,
-    background = PearlBackground,
-    onBackground = Color(0xFF181320),
-    surface = PureSurface,
-    onSurface = Color(0xFF181320),
-    surfaceVariant = PearlSurfaceVariant,
-    onSurfaceVariant = Color(0xFF4F4660),
-    outline = PearlOutline,
+    background = NeonBackground,
+    onBackground = Color(0xFFF3EFFA),
+    surface = NeonSurface,
+    onSurface = Color(0xFFF3EFFA),
+    surfaceVariant = NeonSurfaceVariant,
+    onSurfaceVariant = Color(0xFFB8B2D0),
+    outline = NeonOutline,
+    outlineVariant = NeonOutlineActive,
     error = LossRed,
     onError = Color.White,
     errorContainer = LossRedContainer,
-    onErrorContainer = Color(0xFF5F0A0A)
-)
-
-private val DarkColorScheme = darkColorScheme(
-    primary = DarkRoyalPurple,
-    onPrimary = Color(0xFF28004A),
-    primaryContainer = RoyalPurpleDeep,
-    onPrimaryContainer = Color(0xFFF3E5FF),
-    secondary = DarkElectricBlue,
-    onSecondary = Color(0xFF00235A),
-    secondaryContainer = Color(0xFF003B99),
-    onSecondaryContainer = Color(0xFFD9E9FF),
-    tertiary = DarkGold,
-    onTertiary = Color(0xFF3A2900),
-    tertiaryContainer = Color(0xFF563E00),
-    onTertiaryContainer = Color(0xFFFFEBA8),
-    background = DarkBackground,
-    onBackground = Color(0xFFF3EFFA),
-    surface = DarkSurface,
-    onSurface = Color(0xFFF3EFFA),
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = Color(0xFFCBC1DC),
-    outline = Color(0xFF413657),
-    error = Color(0xFFFF8A80),
-    onError = Color(0xFF690005)
+    onErrorContainer = Color(0xFFFFD2D8)
 )
 
 val AppShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(26.dp)
 )
 
 @Composable
 fun NationalLogisticsTheme(
-    darkTheme: Boolean = false,
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-
+    val colorScheme = NeonGlassColorScheme
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
             colorScheme = colorScheme,

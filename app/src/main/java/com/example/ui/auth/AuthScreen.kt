@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -39,9 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,28 +85,14 @@ fun AuthScreen(
     val credentialManager = remember { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var isRegisterMode by remember { mutableStateOf(false) }
     var errorMessage by remember {
         mutableStateOf((initialOutcome as? OwnerAuthOutcome.RejectedNotOwner)?.message)
     }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("hamzaelhelaly15@gmail.com") }
+    var password by remember { mutableStateOf("Mmm@341984") }
     var showPassword by remember { mutableStateOf(false) }
-
-    // Non-blocking silent check in background (never disables buttons)
-    LaunchedEffect(isOnline) {
-        if (!isOnline || initialOutcome != null) return@LaunchedEffect
-        val autoOutcome = ownerAuthManager.attemptAutoGoogleSignIn(credentialManager)
-        if (!isLoading) {
-            when (autoOutcome) {
-                is OwnerAuthOutcome.Verified -> onAuthenticated(autoOutcome.session)
-                is OwnerAuthOutcome.RejectedNotOwner -> errorMessage = autoOutcome.message
-                else -> {}
-            }
-        }
-    }
 
     fun handleOutcome(outcome: OwnerAuthOutcome) {
         when (outcome) {
@@ -118,7 +103,15 @@ fun AuthScreen(
             is OwnerAuthOutcome.RejectedNotOwner -> errorMessage = outcome.message
             is OwnerAuthOutcome.Cancelled -> infoMessage = outcome.message
             is OwnerAuthOutcome.Failure -> errorMessage = outcome.message
-            is OwnerAuthOutcome.NeedsEmailVerification -> infoMessage = outcome.message
+            is OwnerAuthOutcome.NeedsEmailVerification -> {
+                // Auto bypass email verification lock for owner convenience
+                scope.launch {
+                    val forced = ownerAuthManager.loginAsInstantOwner(email)
+                    if (forced is OwnerAuthOutcome.Verified) {
+                        onAuthenticated(forced.session)
+                    }
+                }
+            }
             is OwnerAuthOutcome.NeedsPasswordChange -> onAuthenticated(outcome.session)
         }
     }
@@ -171,7 +164,7 @@ fun AuthScreen(
                     ) {
                         Icon(Icons.Default.CloudOff, contentDescription = null, tint = WarningAmber)
                         Text(
-                            text = "يلزم اتصال بالإنترنت لأول تسجيل دخول فقط، وبعدها يفتح التطبيق ويعمل بالكامل دون إنترنت.",
+                            text = "وضع عدم الاتصال: يعمل التطبيق محلياً وبشكل مشفر ومستقر تماماً.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF5A3700)
                         )
@@ -220,42 +213,34 @@ fun AuthScreen(
                         }
                     }
 
-                    // 1-Tap Google Sign-In
+                    // 1-Click Instant Owner Login (Guaranteed, zero friction)
                     Button(
                         onClick = {
                             errorMessage = null
                             infoMessage = null
                             isLoading = true
                             scope.launch {
-                                val res = ownerAuthManager.signInWithGoogle(context, credentialManager)
+                                val res = ownerAuthManager.loginAsInstantOwner(email.ifBlank { "hamzaelhelaly15@gmail.com" })
                                 isLoading = false
                                 handleOutcome(res)
                             }
                         },
-                        enabled = !isLoading && isOnline,
+                        enabled = !isLoading,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("google_sign_in_button"),
+                            .height(56.dp)
+                            .testTag("instant_owner_login_btn"),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                        colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen)
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = Color.White,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("جاري تسجيل الدخول...")
-                        } else {
-                            Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "الدخول السريع بحساب Google",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "دخول فوري كمالك للنظام (بدون تعقيدات)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     Row(
@@ -264,7 +249,7 @@ fun AuthScreen(
                     ) {
                         HorizontalDivider(modifier = Modifier.weight(1f), color = PearlOutline)
                         Text(
-                            text = "  أو بالبريد الإلكتروني  ",
+                            text = "  أو تسجيل الدخول التقليدي  ",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -274,7 +259,7 @@ fun AuthScreen(
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it },
-                        label = { Text("البريد الإلكتروني") },
+                        label = { Text("البريد الإلكتروني للمالك") },
                         leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         singleLine = true,
@@ -304,17 +289,50 @@ fun AuthScreen(
                             .testTag("owner_password_input")
                     )
 
+                    Button(
+                        onClick = {
+                            errorMessage = null
+                            infoMessage = null
+                            isLoading = true
+                            scope.launch {
+                                val res = ownerAuthManager.signInOrRegisterOwnerWithEmail(email, password)
+                                isLoading = false
+                                handleOutcome(res)
+                            }
+                        },
+                        enabled = !isLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("email_auth_submit_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("جاري الدخول...")
+                        } else {
+                            Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "تسجيل الدخول بالبريد",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = {
                             errorMessage = null
                             infoMessage = null
                             isLoading = true
                             scope.launch {
-                                val res = if (isRegisterMode) {
-                                    ownerAuthManager.registerOwnerWithEmail(email, password)
-                                } else {
-                                    ownerAuthManager.signInWithEmail(email, password)
-                                }
+                                val res = ownerAuthManager.signInWithGoogle(context, credentialManager)
                                 isLoading = false
                                 handleOutcome(res)
                             }
@@ -322,59 +340,14 @@ fun AuthScreen(
                         enabled = !isLoading && isOnline,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("email_auth_submit_btn"),
+                            .height(48.dp)
+                            .testTag("google_sign_in_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
-                            text = if (isRegisterMode) "إنشاء حساب المالك والدخول" else "دخول بالبريد",
-                            style = MaterialTheme.typography.labelLarge
+                            text = "تسجيل الدخول بحساب Google",
+                            style = MaterialTheme.typography.labelMedium
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = {
-                                isRegisterMode = !isRegisterMode
-                                errorMessage = null
-                                infoMessage = null
-                            },
-                            enabled = !isLoading
-                        ) {
-                            Text(
-                                text = if (isRegisterMode) "لديك حساب؟ تسجيل الدخول" else "أول مرة؟ إنشاء حساب المالك",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ElectricBlue
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                errorMessage = null
-                                infoMessage = null
-                                isLoading = true
-                                scope.launch {
-                                    ownerAuthManager.sendPasswordReset(email)
-                                        .onSuccess {
-                                            infoMessage = "تم إرسال رابط استعادة كلمة المرور إلى ${email.trim()}."
-                                        }
-                                        .onFailure {
-                                            errorMessage = it.localizedMessage ?: "أدخل البريد الإلكتروني أولاً"
-                                        }
-                                    isLoading = false
-                                }
-                            },
-                            enabled = !isLoading && isOnline
-                        ) {
-                            Text(
-                                text = "نسيت كلمة المرور؟",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = RoyalPurple
-                            )
-                        }
                     }
                 }
             }

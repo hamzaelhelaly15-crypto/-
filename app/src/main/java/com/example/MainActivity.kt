@@ -496,10 +496,10 @@ private fun AuthenticatedFinanceApp(
                             NavHost(
                                 navController = navController,
                                 startDestination = AppRoutes.DASHBOARD,
-                                enterTransition = { fadeIn(animationSpec = tween(90)) },
-                                exitTransition = { fadeOut(animationSpec = tween(70)) },
-                                popEnterTransition = { fadeIn(animationSpec = tween(90)) },
-                                popExitTransition = { fadeOut(animationSpec = tween(70)) }
+                                enterTransition = { fadeIn(animationSpec = tween(0)) },
+                                exitTransition = { fadeOut(animationSpec = tween(0)) },
+                                popEnterTransition = { fadeIn(animationSpec = tween(0)) },
+                                popExitTransition = { fadeOut(animationSpec = tween(0)) }
                             ) {
                                 composable(AppRoutes.DASHBOARD) {
                                     DashboardScreen(

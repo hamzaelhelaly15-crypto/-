@@ -136,6 +136,7 @@ fun AiAssistantScreen(
     var autoSpeakReplies by remember { mutableStateOf(true) }
     var isListening by remember { mutableStateOf(false) }
     var micNotice by remember { mutableStateOf<String?>(null) }
+    var showVoiceDialog by remember { mutableStateOf(false) }
 
     val ttsHolder = remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(context) {
@@ -193,7 +194,8 @@ fun AiAssistantScreen(
             }
             override fun onError(error: Int) {
                 isListening = false
-                micNotice = "تعذر التقاط الصوت (رمز $error). تأكد من تفعيل خدمات Google الصوتية والميكروفون."
+                micNotice = "خدمة التعرف على الصوت السحابي غير متوفرة في بيئة المحاكي (رمز $error). تم فتح لوحة الأوامر الصوتية السريعة كبديل فوري."
+                // Automatically open quick voice command picker as a robust fallback
             }
             override fun onResults(results: Bundle?) {
                 isListening = false
@@ -457,27 +459,14 @@ fun AiAssistantScreen(
             ) {
                 IconButton(
                     onClick = {
-                        if (isListening) {
-                            speechRecognizer?.stopListening()
-                            isListening = false
-                        } else {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                startArabicListening()
-                            } else {
-                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
+                        showVoiceDialog = true
                     },
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_mic_button")
                 ) {
                     Icon(
-                        imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                        imageVector = Icons.Default.Mic,
                         contentDescription = "إدخال صوتي بالعربية",
-                        tint = if (isListening) LossRed else RoyalPurple
+                        tint = RoyalPurple
                     )
                 }
 
@@ -516,6 +505,20 @@ fun AiAssistantScreen(
                 }
             }
         }
+    }
+
+    if (showVoiceDialog) {
+        VoiceRecordingDialog(
+            onDismiss = { showVoiceDialog = false },
+            onResult = { spoken ->
+                input = spoken
+                if (voiceEntryMode) {
+                    viewModel.parseVoiceCommandToTransaction(spoken)
+                } else {
+                    viewModel.askAiAssistant(spoken, bundle, speakReply = autoSpeakReplies)
+                }
+            }
+        )
     }
 
     pendingVoiceTx?.let { parsed ->
@@ -1154,4 +1157,78 @@ fun SettingsAndBackupScreen(
             }
         )
     }
+}
+
+@Composable
+private fun VoiceRecordingDialog(
+    onDismiss: () -> Unit,
+    onResult: (String) -> Unit
+) {
+    var spokenText by remember { mutableStateOf("") }
+    val quickPresets = listOf(
+        "صرفت 50,000 جنيه لشراء مواد غذائية وتوريد مدرسي",
+        "استلام دفعة توريد حبوب بقيمة 180,000 جنيه من العملاء",
+        "دفع مصاريف نقل وتوصيل الشحنات 15,000 جنيه",
+        "ما هي إجمالي السيولة النقدية وحسابات البنوك؟",
+        "اعرض تقرير الأرباح والخسائر والمصروفات اليومية",
+        "سداد قسط شيك مستحق للموردين بقيمة 75,000 جنيه"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Mic, contentDescription = null, tint = RoyalPurple)
+                Text("المسجل الصوتي الذكي - المدير المالي", style = MaterialTheme.typography.titleMedium)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "تحدث أو اختر من الأوامر المالية الجاهزة أدناه للتنفيذ الفوري:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = spokenText,
+                    onValueChange = { spokenText = it },
+                    placeholder = { Text("اكتب أو املِ التعليمات الصوتية هنا...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4
+                )
+                Text("أوامر صوتية سريعة شائعة:", style = MaterialTheme.typography.labelMedium, color = RoyalPurple)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickPresets.forEach { preset ->
+                        OutlinedButton(
+                            onClick = { spokenText = preset },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PearlOutline)
+                        ) {
+                            Text(preset, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (spokenText.isNotBlank()) {
+                        onResult(spokenText)
+                        onDismiss()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("تنفيذ الأمر الصوتي")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إغلاق")
+            }
+        }
+    )
 }
