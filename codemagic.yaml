@@ -3,9 +3,13 @@ workflows:
     name: Android Debug APK
     max_build_duration: 60
     scripts:
-      - name: Grant gradlew permissions
-        script: chmod +x gradlew
       - name: Build debug APK
-        script: ./gradlew assembleDebug --exclude-task validateSigningDebug
+        script: |
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --exclude-task validateSigningDebug
+          else
+            gradle assembleDebug --exclude-task validateSigningDebug
+          fi
     artifacts:
       - app/build/outputs/**/*.apk
