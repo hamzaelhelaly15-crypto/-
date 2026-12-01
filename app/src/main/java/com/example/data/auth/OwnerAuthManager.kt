@@ -94,12 +94,20 @@ class OwnerAuthManager(
         return cached?.let { OwnerAuthOutcome.Verified(it) }
     }
 
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun attemptAutoGoogleSignIn(credentialManager: CredentialManager): OwnerAuthOutcome? {
         val existing = auth.currentUser
         if (existing != null) {
             return resolveInitialSession(isOnline = true)
         }
-        val clientId = "temp_web_client_id"
+        val clientId = resolveWebClientId(appContext) ?: return null
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
             .setServerClientId(clientId)
@@ -127,11 +135,8 @@ class OwnerAuthManager(
         activityContext: Context,
         credentialManager: CredentialManager
     ): OwnerAuthOutcome {
-        val clientId = try {
-            temp_web_client_id
-        } catch (_: Exception) {
-            return OwnerAuthOutcome.Failure("إعدادات Google Sign-In غير مكتملة في المشروع.")
-        }
+        val clientId = resolveWebClientId(activityContext)
+            ?: return OwnerAuthOutcome.Failure("إعدادات Google Sign-In غير مكتملة في المشروع.")
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
