@@ -99,8 +99,7 @@ class OwnerAuthManager(
         if (existing != null) {
             return resolveInitialSession(isOnline = true)
         }
-        val clientId = runCatching { appContext.getString(R.string.default_web_client_id) }.getOrNull()
-            ?: return null
+        val clientId = "temp_web_client_id"
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
             .setServerClientId(clientId)
