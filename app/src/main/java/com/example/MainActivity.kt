@@ -64,6 +64,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -102,8 +103,14 @@ import com.example.data.model.FinancialScope
 import com.example.data.repository.FinancialRepository
 import com.example.data.sync.ConnectivityObserver
 import com.example.ui.auth.AuthScreen
+import androidx.compose.foundation.background
+import androidx.compose.material3.NavigationBarItemDefaults
 import com.example.ui.components.CrispCompanyLogo
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.NeonIconBadge
+import com.example.ui.components.NeonScreenBackground
 import com.example.ui.components.SyncStatusBadge
+import com.example.ui.components.neonOutwardPop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.ui.screens.AiAssistantScreen
@@ -119,13 +126,16 @@ import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsAndBackupScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.screens.TreasuryAccountsScreen
+import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NationalLogisticsTheme
-import com.example.ui.theme.PearlOutline
+import com.example.ui.theme.NeonOutline
+import com.example.ui.theme.NeonSurface
+import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.viewmodel.DataLoadState
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
@@ -356,7 +366,7 @@ private fun AuthenticatedFinanceApp(
                                     Text(
                                         text = pageTitle,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = RoyalPurpleDeep,
+                                        color = NeonTextPrimary,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -365,14 +375,24 @@ private fun AuthenticatedFinanceApp(
                             },
                             navigationIcon = {
                                 if (!isTopLevel) {
-                                    IconButton(
+                                    Surface(
                                         onClick = { navController.popBackStack() },
-                                        modifier = Modifier.testTag("top_back_btn")
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        border = BorderStroke(1.dp, NeonOutline),
+                                        modifier = Modifier
+                                            .padding(start = 6.dp)
+                                            .size(40.dp)
+                                            .neonOutwardPop(ElectricBlue, cornerRadius = 12.dp, elevation = 6.dp)
+                                            .testTag("top_back_btn")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "رجوع"
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "رجوع",
+                                                tint = NeonTextPrimary
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -380,81 +400,131 @@ private fun AuthenticatedFinanceApp(
                                 SyncStatusBadge(
                                     syncStatus = syncStatus,
                                     onClick = { viewModel.triggerManualSync() },
-                                    modifier = Modifier.padding(end = 4.dp)
+                                    modifier = Modifier.padding(end = 6.dp)
                                 )
-                                IconButton(
+                                Surface(
                                     onClick = { navController.navigate(AppRoutes.AI_ASSISTANT) { launchSingleTop = true } },
-                                    modifier = Modifier.testTag("top_ai_btn")
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = ElectricBlue.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(40.dp)
+                                        .neonOutwardPop(ElectricBlue, cornerRadius = 12.dp, elevation = 6.dp)
+                                        .testTag("top_ai_btn")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = "المساعد الذكي",
-                                        tint = ElectricBlue
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = "المساعد الذكي",
+                                            tint = ElectricBlue,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
-                                IconButton(
+                                Surface(
                                     onClick = { navController.navigate(AppRoutes.ALERTS) { launchSingleTop = true } },
-                                    modifier = Modifier.testTag("top_alerts_btn")
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RoyalPurple.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .size(40.dp)
+                                        .neonOutwardPop(RoyalPurple, cornerRadius = 12.dp, elevation = 6.dp)
+                                        .testTag("top_alerts_btn")
                                 ) {
-                                    BadgedBox(
-                                        badge = {
-                                            if (bundle.alerts.isNotEmpty()) {
-                                                Badge(containerColor = LossRed) {
-                                                    Text(bundle.alerts.size.toString(), color = Color.White)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        BadgedBox(
+                                            badge = {
+                                                if (bundle.alerts.isNotEmpty()) {
+                                                    Badge(containerColor = LossRed) {
+                                                        Text(bundle.alerts.size.toString(), color = Color.White)
+                                                    }
                                                 }
                                             }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.NotificationsActive,
+                                                contentDescription = "التنبيهات المالية",
+                                                tint = RoyalPurple,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.NotificationsActive,
-                                            contentDescription = "التنبيهات المالية",
-                                            tint = RoyalPurple
-                                        )
                                     }
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface
+                                containerColor = NeonSurface
                             )
                         )
-                        HorizontalDivider(color = PearlOutline)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.5.dp)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        listOf(RoyalPurple.copy(alpha = 0.6f), ElectricBlue.copy(alpha = 0.8f), RoyalPurple.copy(alpha = 0.6f))
+                                    )
+                                )
+                        )
                     }
                 },
                 bottomBar = {
                     if (!useRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp,
-                            windowInsets = WindowInsets.navigationBars
+                        Column(
+                            modifier = Modifier.neonOutwardPop(RoyalPurple, cornerRadius = 0.dp, elevation = 12.dp)
                         ) {
-                            TopDestination.entries.forEach { dest ->
-                                val selected = when (dest) {
-                                    TopDestination.DASHBOARD -> currentRoute == AppRoutes.DASHBOARD
-                                    TopDestination.TRANSACTIONS -> currentRoute.startsWith("transactions")
-                                    TopDestination.DEBTS -> currentRoute.startsWith("debts")
-                                    TopDestination.COST_CONTROL -> currentRoute == AppRoutes.COST_CONTROL
-                                    TopDestination.SECTIONS -> currentRoute == AppRoutes.SECTIONS || !isTopLevel
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                            listOf(ElectricBlue.copy(alpha = 0.7f), RoyalPurple.copy(alpha = 0.85f), ElectricBlue.copy(alpha = 0.7f))
+                                        )
+                                    )
+                            )
+                            NavigationBar(
+                                containerColor = NeonSurface,
+                                tonalElevation = 0.dp,
+                                windowInsets = WindowInsets.navigationBars
+                            ) {
+                                TopDestination.entries.forEach { dest ->
+                                    val selected = when (dest) {
+                                        TopDestination.DASHBOARD -> currentRoute == AppRoutes.DASHBOARD
+                                        TopDestination.TRANSACTIONS -> currentRoute.startsWith("transactions")
+                                        TopDestination.DEBTS -> currentRoute.startsWith("debts")
+                                        TopDestination.COST_CONTROL -> currentRoute == AppRoutes.COST_CONTROL
+                                        TopDestination.SECTIONS -> currentRoute == AppRoutes.SECTIONS || !isTopLevel
+                                    }
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            val target = when (dest) {
+                                                TopDestination.TRANSACTIONS -> AppRoutes.transactions(false)
+                                                TopDestination.DEBTS -> AppRoutes.debts(0)
+                                                else -> dest.baseRoute
+                                            }
+                                            navigateTop(target)
+                                        },
+                                        icon = { Icon(dest.icon, contentDescription = dest.titleAr) },
+                                        label = { Text(dest.titleAr, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = ElectricBlue,
+                                            selectedTextColor = ElectricBlue,
+                                            indicatorColor = RoyalPurple.copy(alpha = 0.28f),
+                                            unselectedIconColor = NeonTextSecondary,
+                                            unselectedTextColor = NeonTextSecondary
+                                        ),
+                                        modifier = Modifier.testTag("nav_${dest.baseRoute}")
+                                    )
                                 }
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        val target = when (dest) {
-                                            TopDestination.TRANSACTIONS -> AppRoutes.transactions(false)
-                                            TopDestination.DEBTS -> AppRoutes.debts(0)
-                                            else -> dest.baseRoute
-                                        }
-                                        navigateTop(target)
-                                    },
-                                    icon = { Icon(dest.icon, contentDescription = dest.titleAr) },
-                                    label = { Text(dest.titleAr, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    modifier = Modifier.testTag("nav_${dest.baseRoute}")
-                                )
                             }
                         }
                     }
                 }
             ) { innerPadding ->
-                Box(
+                NeonScreenBackground(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -685,7 +755,7 @@ private fun AllSectionsHubScreen(
                 title = "العملاء والموردون",
                 subtitle = "${bundle.contacts.size} جهة • كشف حساب مستقل",
                 icon = Icons.Default.Groups,
-                tint = RoyalPurpleDeep
+                tint = BrightGold
             ),
             HubSectionCard(
                 route = AppRoutes.PROJECTS,
@@ -704,7 +774,7 @@ private fun AllSectionsHubScreen(
             HubSectionCard(
                 route = AppRoutes.AI_ASSISTANT,
                 title = "المساعد الذكي",
-                subtitle = "تحليل فوري + صوت مصري",
+                subtitle = "أوامر فورية + صوت عربي",
                 icon = Icons.Default.AutoAwesome,
                 tint = ElectricBlue
             ),
@@ -720,7 +790,7 @@ private fun AllSectionsHubScreen(
                 title = "الإعدادات والمزامنة",
                 subtitle = "النسخ، الأمان، التوزيع، التدقيق",
                 icon = Icons.Default.Settings,
-                tint = RoyalPurpleDeep
+                tint = NeonTextPrimary
             )
         )
     }
@@ -733,38 +803,36 @@ private fun AllSectionsHubScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(sections, key = { it.route }) { item ->
-            Card(
+            NeonGlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onNavigate(item.route) }
                     .testTag("hub_${item.route}"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, PearlOutline),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                accentColor = item.tint,
+                cornerRadius = 18.dp,
+                onClick = { onNavigate(item.route) }
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
+                    NeonIconBadge(
+                        icon = item.icon,
                         tint = item.tint,
-                        modifier = Modifier.size(26.dp)
+                        size = 42.dp,
+                        iconSize = 22.dp
                     )
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = NeonTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = item.subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = NeonTextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -772,37 +840,36 @@ private fun AllSectionsHubScreen(
             }
         }
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenInitialInventory)
                     .testTag("hub_initial_inventory"),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PearlOutline),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+                accentColor = BrightGold,
+                cornerRadius = 18.dp,
+                onClick = onOpenInitialInventory
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AccountBalance,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(26.dp)
+                    NeonIconBadge(
+                        icon = Icons.Default.AccountBalance,
+                        tint = BrightGold,
+                        size = 42.dp,
+                        iconSize = 22.dp
                     )
                     Text(
                         text = "معالج الجرد الأولي",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = BrightGold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "إدخال الخزائن والأصول والديون من الصفر",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = NeonTextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )

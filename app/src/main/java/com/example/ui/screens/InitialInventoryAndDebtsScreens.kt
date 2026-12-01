@@ -71,12 +71,14 @@ import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.ExecutiveHeroBanner
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
 
@@ -125,7 +127,12 @@ fun DebtsAndRestructuringScreen(
                     item {
                         Button(
                             onClick = { showAddLiability = true },
-                            modifier = Modifier.fillMaxWidth().testTag("add_liability_btn"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                                .testTag("add_liability_btn"),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null)
@@ -174,12 +181,17 @@ fun DebtsAndRestructuringScreen(
                     item {
                         Button(
                             onClick = { showAddAsset = true },
-                            modifier = Modifier.fillMaxWidth().testTag("add_asset_btn"),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 8.dp)
+                                .testTag("add_asset_btn"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = androidx.compose.ui.graphics.Color(0xFF060913))
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("إضافة أصل أو مستحقات جديدة")
+                            Text("إضافة أصل أو مستحقات جديدة", fontWeight = FontWeight.Bold)
                         }
                     }
                     if (bundle.assets.isEmpty()) {
@@ -194,10 +206,10 @@ fun DebtsAndRestructuringScreen(
                         }
                     } else {
                         items(bundle.assets, key = { it.id }) { asset ->
-                            Card(
+                            NeonGlassCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                accentColor = ElectricBlue,
+                                cornerRadius = 16.dp
                             ) {
                                 Row(
                                     modifier = Modifier.padding(14.dp).fillMaxWidth(),
@@ -242,19 +254,19 @@ fun DebtsAndRestructuringScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Card(
+                        NeonGlassCard(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                            accentColor = RoyalPurple,
+                            cornerRadius = 18.dp
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = RoyalPurpleDeep)
+                                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = ElectricBlue)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         "مساعد إعادة هيكلة الديون والسيولة",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = RoyalPurpleDeep
+                                        color = NeonTextPrimary
                                     )
                                 }
                                 Text(
@@ -274,10 +286,10 @@ fun DebtsAndRestructuringScreen(
                         }
                     } else {
                         items(plans, key = { it.id }) { plan ->
-                            Card(
+                            NeonGlassCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                accentColor = RoyalPurple,
+                                cornerRadius = 18.dp
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -287,7 +299,7 @@ fun DebtsAndRestructuringScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(plan.titleAr, style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                                        Text(plan.titleAr, style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                                         Surface(
                                             color = MaterialTheme.colorScheme.secondaryContainer,
                                             shape = RoundedCornerShape(8.dp)
@@ -409,10 +421,10 @@ private fun LiabilityPriorityCard(
 ) {
     val l = item.liability
     val risk = RiskLevel.safeValueOf(l.riskLevel)
-    Card(
+    NeonGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        accentColor = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else ElectricBlue,
+        cornerRadius = 16.dp
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -434,7 +446,7 @@ private fun LiabilityPriorityCard(
                 ) {
                     Text(
                         text = if (item.isOverdue) "متأخر" else risk.arabicLabel,
-                        color = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else RoyalPurpleDeep,
+                        color = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else BrightGold,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )

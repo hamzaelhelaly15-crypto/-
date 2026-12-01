@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -11,6 +13,7 @@ import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +22,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
@@ -39,21 +47,21 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,7 +83,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +98,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.ai.ParsedVoiceTransaction
+import com.example.ai.PendingAssistantAction
 import com.example.core.MoneyMath
 import com.example.data.auth.OwnerAuthManager
 import com.example.data.auth.OwnerAuthOutcome
@@ -99,23 +110,41 @@ import com.example.data.model.ProjectRecord
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
 import com.example.domain.AlertSeverity
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.mutableFloatStateOf
 import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.NeonIconBadge
 import com.example.ui.components.SyncStatusBadge
+import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
-import com.example.ui.theme.PearlOutline
+import com.example.ui.theme.LossRedContainer
+import com.example.ui.theme.NeonGlassSurface
+import com.example.ui.theme.NeonOutline
+import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
+import com.example.ui.theme.OnWarningAmberContainer
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+private data class QuickCommandTile(
+    val title: String,
+    val subtitle: String,
+    val prompt: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val autoExecute: Boolean = true
+)
 
 @Composable
 fun AiAssistantScreen(
@@ -128,15 +157,24 @@ fun AiAssistantScreen(
     val isBusy by viewModel.isAiBusy.collectAsStateWithLifecycle()
     val aiError by viewModel.aiError.collectAsStateWithLifecycle()
     val pendingVoiceTx by viewModel.pendingVoiceTx.collectAsStateWithLifecycle()
+    val pendingAction by viewModel.pendingAssistantAction.collectAsStateWithLifecycle()
     val lastSpokenReply by viewModel.lastSpokenReply.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
 
+    val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
-    var voiceEntryMode by remember { mutableStateOf(false) }
-    var autoSpeakReplies by remember { mutableStateOf(true) }
+    var autoSpeakReplies by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
+    var partialSpeechText by remember { mutableStateOf("") }
     var micNotice by remember { mutableStateOf<String?>(null) }
-    var showVoiceDialog by remember { mutableStateOf(false) }
+    var micLevelNormalized by remember { mutableFloatStateOf(0f) }
+    var heardSpeechActivity by remember { mutableStateOf(false) }
+    var showGooglePopupFallback by remember { mutableStateOf(false) }
+
+    val speechAvailable = remember(context) {
+        SpeechRecognizer.isRecognitionAvailable(context) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+    }
 
     val ttsHolder = remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(context) {
@@ -144,16 +182,15 @@ fun AiAssistantScreen(
         engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.let { tts ->
-                    val arEg = Locale.forLanguageTag("ar-EG")
-                    tts.language = arEg
+                    tts.language = Locale.forLanguageTag("ar-EG")
                     val arabicVoices = tts.voices?.filter { it.locale.language == "ar" }.orEmpty()
-                    val preferredMale = arabicVoices.firstOrNull { v ->
+                    val preferredVoice = arabicVoices.firstOrNull { v ->
                         v.name.contains("male", ignoreCase = true) ||
                             v.name.contains("-b-", ignoreCase = true) ||
                             v.name.contains("-d-", ignoreCase = true)
                     } ?: arabicVoices.firstOrNull()
-                    if (preferredMale != null) {
-                        tts.voice = preferredMale
+                    if (preferredVoice != null) {
+                        tts.voice = preferredVoice
                     }
                 }
             }
@@ -174,62 +211,178 @@ fun AiAssistantScreen(
         }
     }
 
-    val speechRecognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else null
+    LaunchedEffect(messages.size, pendingAction, streamingText) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
+        }
+    }
+
+    val speechRecognizer = remember(context, speechAvailable, syncStatus.isOnline) {
+        when {
+            !syncStatus.isOnline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
+                runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }.getOrNull()
+            SpeechRecognizer.isRecognitionAvailable(context) ->
+                runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+            else -> null
+        }
     }
 
     DisposableEffect(speechRecognizer) {
         speechRecognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 isListening = true
-                micNotice = "جاري الاستماع باللهجة المصرية..."
+                partialSpeechText = ""
+                micNotice = null
+                micLevelNormalized = 0f
+                heardSpeechActivity = false
+                showGooglePopupFallback = false
             }
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {
-                isListening = false
+
+            override fun onBeginningOfSpeech() {
+                heardSpeechActivity = true
             }
-            override fun onError(error: Int) {
-                isListening = false
-                micNotice = "خدمة التعرف على الصوت السحابي غير متوفرة في بيئة المحاكي (رمز $error). تم فتح لوحة الأوامر الصوتية السريعة كبديل فوري."
-                // Automatically open quick voice command picker as a robust fallback
-            }
-            override fun onResults(results: Bundle?) {
-                isListening = false
-                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (spoken.isNotBlank()) {
-                    input = spoken
-                    micNotice = null
-                    if (voiceEntryMode) {
-                        viewModel.parseVoiceCommandToTransaction(spoken)
-                    } else {
-                        viewModel.askAiAssistant(spoken, bundle, speakReply = autoSpeakReplies)
-                    }
+
+            override fun onRmsChanged(rmsdB: Float) {
+                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                micLevelNormalized = normalized
+                if (rmsdB > 2.5f) {
+                    heardSpeechActivity = true
                 }
             }
-            override fun onPartialResults(partialResults: Bundle?) {}
+
+            override fun onBufferReceived(buffer: ByteArray?) {
+                if (buffer != null && buffer.any { it.toInt() != 0 }) {
+                    heardSpeechActivity = true
+                }
+            }
+
+            override fun onEndOfSpeech() {
+                isListening = false
+                micLevelNormalized = 0f
+            }
+
+            override fun onError(error: Int) {
+                isListening = false
+                micLevelNormalized = 0f
+                partialSpeechText = ""
+                val silentCapture = !heardSpeechActivity && (
+                    error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_AUDIO
+                    )
+                showGooglePopupFallback = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_AUDIO ||
+                    error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                micNotice = when {
+                    silentCapture ->
+                        "لم يصل أي صوت فعلي إلى ميكروفون النظام (صمت تام - رمز $error). إذا كنت تستخدم المعاينة على المتصفح فالميكروفون الافتراضي لا ينقل صوت المتصفح إلى المحاكي؛ يعمل الميكروفون مباشرة على الهاتف الفعلي، أو جرّب «نافذة جوجل الصوتية» والكتابة أدناه."
+                    error == SpeechRecognizer.ERROR_AUDIO ->
+                        "تعذر التقاط الصوت من الميكروفون. تأكد من عدم استخدامه بواسطة تطبيق آخر."
+                    error == SpeechRecognizer.ERROR_CLIENT ->
+                        "تم إيقاف جلسة الاستماع."
+                    error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "يرجى منح إذن الميكروفون لاستخدام الإدخال الصوتي."
+                    error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "خدمة التعرف الصوتي السحابية غير متاحة حالياً دون إنترنت."
+                    error == SpeechRecognizer.ERROR_NO_MATCH ->
+                        "لم يتم التعرف على كلام واضح. تكلّم بوضوح قرب الميكروفون أو جرّب «نافذة جوجل الصوتية»."
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                        "خدمة الصوت مشغولة حالياً، حاول مرة أخرى بعد لحظة."
+                    error == SpeechRecognizer.ERROR_SERVER ->
+                        "تعذر الاتصال بخدمة التعرف الصوتي."
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        "انتهت مهلة الانتظار دون سماع صوت."
+                    else -> "تعذر إتمام التسجيل الصوتي (رمز $error)."
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                isListening = false
+                micLevelNormalized = 0f
+                partialSpeechText = ""
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (spoken.isNotEmpty()) {
+                    micNotice = null
+                    showGooglePopupFallback = false
+                    input = ""
+                    viewModel.executeAssistantPrompt(spoken, speakReply = autoSpeakReplies)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                if (partial.isNotBlank()) {
+                    heardSpeechActivity = true
+                    partialSpeechText = partial
+                }
+            }
+
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         onDispose {
-            speechRecognizer?.destroy()
+            runCatching { speechRecognizer?.destroy() }
+        }
+    }
+
+    fun buildArabicSpeechIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+        putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث الآن للمدير المالي الذكي...")
+    }
+
+    val googleVoicePopupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                micNotice = null
+                showGooglePopupFallback = false
+                input = ""
+                viewModel.executeAssistantPrompt(spoken, speakReply = autoSpeakReplies)
+            } else {
+                micNotice = "لم يرجع محرك جوجل نصاً مسموعاً."
+            }
+        }
+    }
+
+    fun launchGoogleVoicePopup() {
+        runCatching {
+            googleVoicePopupLauncher.launch(buildArabicSpeechIntent())
+        }.onFailure {
+            micNotice = "نافذة جوجل الصوتية غير مدعومة على هذا النظام."
         }
     }
 
     fun startArabicListening() {
-        if (speechRecognizer == null) {
-            micNotice = "التعرف على الصوت غير متاح على هذا الجهاز. يمكنك الكتابة مباشرة."
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            launchGoogleVoicePopup()
             return
         }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث الآن للمدير المالي الذكي...")
+        runCatching {
+            recognizer.startListening(buildArabicSpeechIntent())
+        }.onFailure {
+            isListening = false
+            showGooglePopupFallback = true
+            micNotice = "تعذر تشغيل الميكروفون المدمج: ${it.localizedMessage ?: "خطأ غير متوقع"}"
         }
-        speechRecognizer.startListening(intent)
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -238,23 +391,66 @@ fun AiAssistantScreen(
         if (granted) {
             startArabicListening()
         } else {
-            micNotice = "تم رفض إذن الميكروفون. يمكنك تفعيله من الإعدادات أو استخدام الإدخال النصي."
+            micNotice = "تم رفض إذن الميكروفون. يمكنك تفعيله من إعدادات الهاتف أو الكتابة مباشرة."
         }
     }
 
-    val suggestedPrompts = listOf(
-        "كم السيولة المتاحة اليوم؟",
-        "ما الديون الأكثر إلحاحاً؟",
-        "ما تكلفة الوجبة الفعلية والهامش؟",
-        "ماذا لو ارتفعت أسعار الخامات 10%؟",
-        "لخّص وضع الشركة مقابل الحساب الشخصي"
-    )
+    val quickCommands = remember {
+        listOf(
+            QuickCommandTile(
+                title = "رصيد الخزينة",
+                subtitle = "الأرصدة الفعلية للحسابات",
+                prompt = "اعرض رصيد الخزينة",
+                icon = Icons.Default.AccountBalanceWallet,
+                tint = ElectricBlue
+            ),
+            QuickCommandTile(
+                title = "الإيرادات والمصروفات",
+                subtitle = "صافي التشغيل الفعلي",
+                prompt = "اعرض إجمالي الإيرادات والمصروفات",
+                icon = Icons.AutoMirrored.Filled.TrendingUp,
+                tint = ProfitGreen
+            ),
+            QuickCommandTile(
+                title = "آخر 5 معاملات",
+                subtitle = "أحدث القيود المسجلة",
+                prompt = "اعرض آخر 5 معاملات",
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                tint = RoyalPurple
+            ),
+            QuickCommandTile(
+                title = "العملاء والموردون",
+                subtitle = "كشوف الحسابات القائمة",
+                prompt = "اعرض حسابات العملاء والموردين",
+                icon = Icons.Default.Groups,
+                tint = BrightGold
+            ),
+            QuickCommandTile(
+                title = "تقرير الشهر الحالي",
+                subtitle = "استخراج من السجل الفعلي",
+                prompt = "استخرج تقريراً مالياً لهذا الشهر",
+                icon = Icons.Default.Summarize,
+                tint = ElectricBlue
+            ),
+            QuickCommandTile(
+                title = "تسجيل مصروف سريع",
+                subtitle = "إدخال مبلغ ووصف للتأكيد",
+                prompt = "سجّل مصروف بقيمة ",
+                icon = Icons.Default.AddCircleOutline,
+                tint = WarningAmber,
+                autoExecute = false
+            )
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, PearlOutline),
-            modifier = Modifier.fillMaxWidth()
+        // Executive Command Header
+        NeonGlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            accentColor = RoyalPurple,
+            cornerRadius = 18.dp
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -266,107 +462,249 @@ fun AiAssistantScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = RoyalPurple)
-                        Spacer(modifier = Modifier.width(8.dp))
+                        NeonIconBadge(
+                            icon = Icons.Default.AutoAwesome,
+                            tint = ElectricBlue,
+                            size = 40.dp,
+                            iconSize = 22.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                "المساعد المالي التنفيذي الذكي",
+                                text = "المساعد المالي التنفيذي",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = RoyalPurpleDeep,
+                                color = NeonTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "مرتبط بأرصدتك الفعلية • مصري / فصحى",
+                                text = "متصل بقاعدة البيانات الفعلية • أوامر فورية وموثّقة",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = NeonTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    IconButton(onClick = {
-                        autoSpeakReplies = !autoSpeakReplies
-                        if (!autoSpeakReplies) ttsHolder.value?.stop()
-                    }) {
-                        Icon(
-                            imageVector = if (autoSpeakReplies) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                            contentDescription = "تشغيل أو إيقاف النطق الصوتي",
-                            tint = if (autoSpeakReplies) ElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (messages.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.clearAssistantChat() },
+                                modifier = Modifier.testTag("ai_clear_chat_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = "مسح المحادثة",
+                                    tint = NeonTextSecondary
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                autoSpeakReplies = !autoSpeakReplies
+                                if (!autoSpeakReplies) ttsHolder.value?.stop()
+                            },
+                            modifier = Modifier.testTag("ai_tts_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (autoSpeakReplies) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                contentDescription = "تشغيل أو إيقاف النطق الصوتي",
+                                tint = if (autoSpeakReplies) ElectricBlue else NeonTextSecondary
+                            )
+                        }
                     }
                 }
 
                 if (!syncStatus.isOnline) {
                     Surface(
                         color = WarningAmberContainer,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Default.CloudOff, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "وضع عدم الاتصال: المساعد الذكي يتطلب إنترنت، بينما جميع الحسابات والتسجيلات والتقارير تعمل محلياً.",
+                                text = "وضع عدم الاتصال: الأوامر المباشرة (الأرصدة، التسجيل، المعاملات، التقارير) تعمل محلياً، والتحليل التفاعلي بالذكاء الاصطناعي يتطلب إنترنت.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF5A3700)
+                                color = OnWarningAmberContainer
                             )
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !voiceEntryMode,
-                        onClick = { voiceEntryMode = false },
-                        label = { Text("تحليل واستفسار مالي", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = voiceEntryMode,
-                        onClick = { voiceEntryMode = true },
-                        label = { Text("تسجيل معاملة بالصوت", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                if (!voiceEntryMode) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(suggestedPrompts) { q ->
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.askAiAssistant(q, bundle, speakReply = autoSpeakReplies)
-                                },
-                                enabled = !isBusy,
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Text(q, style = MaterialTheme.typography.bodySmall)
-                            }
                         }
                     }
                 }
             }
         }
 
+        // Main Workspace / Conversation Stream (fills space cleanly with zero empty black void)
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (messages.isEmpty() && streamingText == null) {
                 item {
-                    EmptyFinanceState(
-                        icon = Icons.Default.AutoAwesome,
-                        title = "اسأل المدير المالي الذكي أو سجّل بالصوت",
-                        description = if (voiceEntryMode) {
-                            "قل أو اكتب مثلاً: «صرفت 1500 جنيه نقل بضاعة لمشروع التغذية المدرسية من الخزينة» وسيتم استخراج البيانات وعرضها للتأكيد قبل الحفظ."
-                        } else {
-                            "يعتمد المساعد على أرصدتك ومشاريعك وديونك ووصفات التكلفة الفعلية المسجلة دون أي بيانات مختلقة."
+                    NeonGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        accentColor = ElectricBlue,
+                        cornerRadius = 18.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "ملخص الأرصدة الحية الآن",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = ElectricBlue
+                                )
+                                Text(
+                                    text = "${bundle.transactions.size} معاملة مسجلة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonTextSecondary
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.05f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.28f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("سيولة الشركة", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
+                                        Text(
+                                            MoneyMath.formatMoney(bundle.overview.company.cashAvailableMinor),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = ElectricBlue,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.05f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.35f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("السيولة الشخصية", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
+                                        Text(
+                                            MoneyMath.formatMoney(bundle.overview.personal.cashAvailableMinor),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = NeonTextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+                }
+
+                item {
+                    Text(
+                        text = "أوامر التنفيذ المباشر بضغطة واحدة",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = NeonTextPrimary,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     )
+                }
+
+                val rows = quickCommands.chunked(2)
+                items(rows) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        pair.forEach { cmd ->
+                            NeonGlassCard(
+                                modifier = Modifier.weight(1f),
+                                accentColor = cmd.tint,
+                                cornerRadius = 16.dp,
+                                onClick = {
+                                    if (cmd.autoExecute) {
+                                        viewModel.executeAssistantPrompt(cmd.prompt, speakReply = autoSpeakReplies)
+                                    } else {
+                                        input = cmd.prompt
+                                    }
+                                }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    NeonIconBadge(
+                                        icon = cmd.icon,
+                                        tint = cmd.tint,
+                                        size = 34.dp,
+                                        iconSize = 18.dp
+                                    )
+                                    Text(
+                                        text = cmd.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = NeonTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = cmd.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NeonTextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        color = Color.White.copy(alpha = 0.04f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, NeonOutline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "أمثلة أوامر يمكنك كتابتها أو نطقها:",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = BrightGold
+                            )
+                            Text(
+                                text = "• «سجّل مصروف 1500 جنيه نقل بضاعة»\n• «سجّل إيراد 5000 جنيه دفعة توريد مدرسي»\n• «عدل آخر معاملة المبلغ 1800 جنيه»\n• «احذف آخر معاملة» (يعرض الملخص للتأكيد قبل التنفيذ)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NeonTextSecondary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -375,33 +713,36 @@ fun AiAssistantScreen(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = if (msg.fromUser) Alignment.CenterStart else Alignment.CenterEnd
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (msg.fromUser) RoyalPurple else MaterialTheme.colorScheme.surface,
-                        border = if (msg.fromUser) null else BorderStroke(1.dp, PearlOutline),
-                        modifier = Modifier.fillMaxWidth(0.9f)
-                    ) {
-                        Text(
-                            text = msg.text,
-                            color = if (msg.fromUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                }
-            }
-
-            streamingText?.let { partial ->
-                if (partial.isNotEmpty()) {
-                    item {
+                    if (msg.fromUser) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, PearlOutline),
-                            modifier = Modifier.fillMaxWidth(0.9f)
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth(0.88f)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(RoyalPurple.copy(alpha = 0.38f), ElectricBlue.copy(alpha = 0.22f))
+                                    ),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
                         ) {
                             Text(
-                                text = partial,
+                                text = msg.text,
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
+                        NeonGlassCard(
+                            modifier = Modifier.fillMaxWidth(0.94f),
+                            accentColor = ElectricBlue,
+                            cornerRadius = 18.dp
+                        ) {
+                            Text(
+                                text = msg.text,
+                                color = NeonTextPrimary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(14.dp)
                             )
@@ -410,12 +751,49 @@ fun AiAssistantScreen(
                 }
             }
 
+            streamingText?.let { partial ->
+                if (partial.isNotEmpty()) {
+                    item {
+                        NeonGlassCard(
+                            modifier = Modifier.fillMaxWidth(0.94f),
+                            accentColor = ElectricBlue,
+                            cornerRadius = 18.dp
+                        ) {
+                            Text(
+                                text = partial,
+                                color = NeonTextPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            pendingAction?.let { pending ->
+                item {
+                    PendingActionConfirmationCard(
+                        action = pending,
+                        isBusy = isBusy,
+                        onConfirm = { viewModel.confirmPendingAssistantAction(speakReply = autoSpeakReplies) },
+                        onCancel = { viewModel.cancelPendingAssistantAction() }
+                    )
+                }
+            }
+
             if (isBusy) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ElectricBlue)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("جاري التحليل من واقع البيانات...", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "جاري التنفيذ والتحقق من قاعدة البيانات...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NeonTextSecondary
+                        )
                     }
                 }
             }
@@ -423,51 +801,178 @@ fun AiAssistantScreen(
             aiError?.let { err ->
                 item {
                     Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
+                        color = LossRedContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, LossRed.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(err, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
+                        Text(
+                            err,
+                            color = Color(0xFFFFD2D8),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
             }
 
             micNotice?.let { note ->
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    NeonGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        accentColor = WarningAmber,
+                        cornerRadius = 16.dp,
+                        containerColor = WarningAmberContainer.copy(alpha = 0.92f)
                     ) {
-                        Text(note, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = note,
+                                color = OnWarningAmberContainer,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (showGooglePopupFallback && speechAvailable) {
+                                OutlinedButton(
+                                    onClick = { launchGoogleVoicePopup() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.75f)),
+                                    modifier = Modifier
+                                        .height(42.dp)
+                                        .neonOutwardPop(WarningAmber, cornerRadius = 12.dp, elevation = 6.dp)
+                                        .testTag("ai_google_voice_popup_btn")
+                                ) {
+                                    Icon(Icons.Default.Mic, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("تجربة نافذة جوجل الصوتية", color = WarningAmber, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
+        // Active Voice Recording Banner with live hardware RMS indicator
+        if (isListening) {
+            Surface(
+                color = LossRedContainer.copy(alpha = 0.94f),
+                border = BorderStroke(1.2.dp, LossRed),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .neonOutwardPop(LossRed, cornerRadius = 14.dp, elevation = 8.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "جاري الاستماع الآن عبر الميكروفون...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (partialSpeechText.isNotBlank()) {
+                                Text(
+                                    partialSpeechText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFFFD2D8),
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                speechRecognizer?.stopListening()
+                                isListening = false
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = LossRed.copy(alpha = 0.25f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                "إيقاف",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { micLevelNormalized.coerceAtLeast(0.05f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                        color = ElectricBlue,
+                        trackColor = Color.White.copy(alpha = 0.18f)
+                    )
+                }
+            }
+        }
+
+        // Elevated Outward-Popping Composer Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, PearlOutline),
-            modifier = Modifier.fillMaxWidth()
+            color = NeonGlassSurface,
+            border = BorderStroke(1.2.dp, NeonOutline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .neonOutwardPop(ElectricBlue, cornerRadius = 0.dp, elevation = 10.dp)
         ) {
             Row(
                 modifier = Modifier
-                    .padding(12.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
                     .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        showVoiceDialog = true
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_mic_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "إدخال صوتي بالعربية",
-                        tint = RoyalPurple
-                    )
+                if (speechAvailable) {
+                    Surface(
+                        onClick = {
+                            if (isListening) {
+                                speechRecognizer?.stopListening()
+                                isListening = false
+                            } else {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    startArabicListening()
+                                } else {
+                                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isListening) LossRed.copy(alpha = 0.24f) else ElectricBlue.copy(alpha = 0.16f),
+                        border = BorderStroke(1.2.dp, if (isListening) LossRed else ElectricBlue.copy(alpha = 0.80f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .neonOutwardPop(
+                                accentColor = if (isListening) LossRed else ElectricBlue,
+                                cornerRadius = 14.dp,
+                                elevation = 8.dp
+                            )
+                            .testTag("ai_mic_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                                contentDescription = if (isListening) "إيقاف الاستماع" else "إدخال صوتي بالعربية",
+                                tint = if (isListening) LossRed else ElectricBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                 }
 
                 OutlinedTextField(
@@ -475,50 +980,52 @@ fun AiAssistantScreen(
                     onValueChange = { input = it },
                     placeholder = {
                         Text(
-                            if (voiceEntryMode) "اكتب أو تكلّم المعاملة..." else "اسأل المساعد المالي الذكي..."
+                            "اكتب أمراً مالياً أو سؤالاً...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NeonTextSecondary
                         )
                     },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = NeonTextPrimary),
                     modifier = Modifier.weight(1f).testTag("ai_input_field"),
-                    maxLines = 3
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp)
                 )
 
-                IconButton(
+                val sendEnabled = input.isNotBlank() && !isBusy
+                Surface(
                     onClick = {
-                        val trimmed = input.trim()
-                        if (trimmed.isNotEmpty()) {
-                            if (voiceEntryMode) {
-                                viewModel.parseVoiceCommandToTransaction(trimmed)
-                            } else {
-                                viewModel.askAiAssistant(trimmed, bundle, speakReply = autoSpeakReplies)
+                        if (sendEnabled) {
+                            val trimmed = input.trim()
+                            if (trimmed.isNotEmpty()) {
+                                input = ""
+                                viewModel.executeAssistantPrompt(trimmed, speakReply = autoSpeakReplies)
                             }
-                            input = ""
                         }
                     },
-                    enabled = input.isNotBlank() && !isBusy,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_send_button")
+                    enabled = sendEnabled,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (sendEnabled) RoyalPurple else Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.2.dp, if (sendEnabled) ElectricBlue else NeonOutline),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .neonOutwardPop(
+                            accentColor = if (sendEnabled) RoyalPurple else NeonOutline,
+                            cornerRadius = 14.dp,
+                            elevation = if (sendEnabled) 8.dp else 2.dp
+                        )
+                        .testTag("ai_send_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "إرسال",
-                        tint = ElectricBlue
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "تنفيذ وإرسال",
+                            tint = if (sendEnabled) Color.White else NeonTextSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
             }
         }
-    }
-
-    if (showVoiceDialog) {
-        VoiceRecordingDialog(
-            onDismiss = { showVoiceDialog = false },
-            onResult = { spoken ->
-                input = spoken
-                if (voiceEntryMode) {
-                    viewModel.parseVoiceCommandToTransaction(spoken)
-                } else {
-                    viewModel.askAiAssistant(spoken, bundle, speakReply = autoSpeakReplies)
-                }
-            }
-        )
     }
 
     pendingVoiceTx?.let { parsed ->
@@ -531,6 +1038,74 @@ fun AiAssistantScreen(
             },
             onDismiss = { viewModel.dismissPendingVoiceTx() }
         )
+    }
+}
+
+@Composable
+private fun PendingActionConfirmationCard(
+    action: PendingAssistantAction,
+    isBusy: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    NeonGlassCard(
+        modifier = Modifier.fillMaxWidth().testTag("assistant_pending_action_card"),
+        accentColor = BrightGold,
+        cornerRadius = 18.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NeonIconBadge(
+                    icon = Icons.Default.Warning,
+                    tint = BrightGold,
+                    size = 34.dp,
+                    iconSize = 18.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = action.summaryTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            HorizontalDivider(color = NeonOutline)
+            action.summaryLines.forEach { line ->
+                Text(
+                    text = "• $line",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NeonTextPrimary
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("assistant_cancel_action_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("إلغاء", color = NeonTextPrimary)
+                }
+                Button(
+                    onClick = onConfirm,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ProfitGreen,
+                        contentColor = Color(0xFF041A0E)
+                    ),
+                    modifier = Modifier.weight(1.4f).minimumInteractiveComponentSize().testTag("assistant_confirm_action_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("تأكيد والتنفيذ الفعلي", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -564,7 +1139,7 @@ private fun VoiceTxConfirmationDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("النوع: ${TransactionType.safeValueOf(parsed.txType).arabicLabel}")
                 Text("النطاق: ${TxScope.safeValueOf(parsed.scope).arabicLabel}")
-                Text("المبلغ: ${MoneyMath.formatMoney(parsed.amountMinor, parsed.currency)}", fontWeight = FontWeight.Bold, color = RoyalPurpleDeep)
+                Text("المبلغ: ${MoneyMath.formatMoney(parsed.amountMinor, parsed.currency)}", fontWeight = FontWeight.Bold, color = ElectricBlue)
                 Text("التصنيف: ${parsed.category}")
                 Text("الوصف: ${parsed.description}")
 
@@ -625,8 +1200,8 @@ fun AlertsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("التنبيهات المالية والتشغيلية", style = MaterialTheme.typography.titleLarge, color = RoyalPurpleDeep)
-                    Text("${bundle.alerts.size} تنبيه فعّال", style = MaterialTheme.typography.bodySmall)
+                    Text("التنبيهات المالية والتشغيلية", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
+                    Text("${bundle.alerts.size} تنبيه فعّال", style = MaterialTheme.typography.bodySmall, color = NeonTextSecondary)
                 }
                 OutlinedButton(onClick = onOpenSettings) {
                     Text("ضبط الحدود")
@@ -644,40 +1219,37 @@ fun AlertsScreen(
             }
         } else {
             items(bundle.alerts, key = { it.id }) { alert ->
-                Card(
+                val accent = when (alert.severity) {
+                    AlertSeverity.CRITICAL -> LossRed
+                    AlertSeverity.WARNING -> BrightGold
+                    AlertSeverity.INFO -> ElectricBlue
+                }
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, PearlOutline),
-                    colors = CardDefaults.cardColors(
-                        containerColor = when (alert.severity) {
-                            AlertSeverity.CRITICAL -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                            AlertSeverity.WARNING -> MaterialTheme.colorScheme.surface
-                            AlertSeverity.INFO -> MaterialTheme.colorScheme.surface
-                        }
-                    )
+                    accentColor = accent,
+                    containerColor = if (alert.severity == AlertSeverity.CRITICAL) {
+                        LossRedContainer.copy(alpha = 0.72f)
+                    } else NeonGlassSurface
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Icon(
-                            imageVector = when (alert.severity) {
+                        NeonIconBadge(
+                            icon = when (alert.severity) {
                                 AlertSeverity.CRITICAL -> Icons.Default.Warning
                                 AlertSeverity.WARNING -> Icons.Default.NotificationsActive
                                 AlertSeverity.INFO -> Icons.Default.NotificationsActive
                             },
-                            contentDescription = null,
-                            tint = when (alert.severity) {
-                                AlertSeverity.CRITICAL -> LossRed
-                                AlertSeverity.WARNING -> BrightGold
-                                AlertSeverity.INFO -> ElectricBlue
-                            }
+                            tint = accent,
+                            size = 38.dp,
+                            iconSize = 20.dp
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("${alert.severity.arabicLabel} • ${alert.categoryAr}", style = MaterialTheme.typography.labelMedium)
-                            Text(alert.titleAr, style = MaterialTheme.typography.titleSmall)
-                            Text(alert.messageAr, style = MaterialTheme.typography.bodySmall)
+                            Text("${alert.severity.arabicLabel} • ${alert.categoryAr}", style = MaterialTheme.typography.labelMedium, color = accent)
+                            Text(alert.titleAr, style = MaterialTheme.typography.titleSmall, color = NeonTextPrimary)
+                            Text(alert.messageAr, style = MaterialTheme.typography.bodySmall, color = NeonTextSecondary)
                         }
                     }
                 }
@@ -744,16 +1316,14 @@ fun SettingsAndBackupScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("الإعدادات والأمان والمزامنة", style = MaterialTheme.typography.titleLarge, color = RoyalPurpleDeep)
+            Text("الإعدادات والأمان والمزامنة", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
         }
 
         // Offline-First Sync & Encryption Card
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PearlOutline),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = ElectricBlue
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -761,13 +1331,13 @@ fun SettingsAndBackupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("التخزين المحلي المشفر والمزامنة", style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                        Text("التخزين المحلي المشفر والمزامنة", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                         SyncStatusBadge(syncStatus = syncStatus, onClick = { viewModel.triggerManualSync() })
                     }
                     Text(
                         text = "الحالة: ${syncStatus.visualState.arabicLabel} • عمليات بانتظار الرفع: ${syncStatus.pendingCount} • متعثرة: ${syncStatus.failedCount}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = NeonTextSecondary
                     )
                     syncStatus.lastSyncedAtMillis?.let { ts ->
                         Text(
@@ -794,12 +1364,12 @@ fun SettingsAndBackupScreen(
                         onClick = { viewModel.triggerManualSync() },
                         enabled = !syncStatus.isSyncing,
                         modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("sync_now_btn"),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color(0xFF070A14)),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Default.CloudSync, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (syncStatus.isSyncing) "جاري المزامنة..." else "مزامنة الآن مع السحابة")
+                        Text(if (syncStatus.isSyncing) "جاري المزامنة..." else "مزامنة الآن مع السحابة", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -807,18 +1377,16 @@ fun SettingsAndBackupScreen(
 
         // Security & Single-Owner Session Card
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PearlOutline),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = ProfitGreen
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudDone, contentDescription = null, tint = ProfitGreen)
-                        Spacer(modifier = Modifier.width(8.dp))
+                        NeonIconBadge(icon = Icons.Default.CloudDone, tint = ProfitGreen, size = 38.dp, iconSize = 20.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column {
-                            Text("حساب المالك الوحيد المحمي", style = MaterialTheme.typography.titleMedium)
+                            Text("حساب المالك الوحيد المحمي", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                             Text(
                                 "${ownerSession.email.ifBlank { "المالك" }} • ${if (ownerSession.authProvider == OwnerAuthProvider.GOOGLE) "Google Sign-In" else "البريد وكلمة المرور"}",
                                 style = MaterialTheme.typography.bodySmall,
@@ -827,9 +1395,9 @@ fun SettingsAndBackupScreen(
                         }
                     }
                     Text(
-                        "بياناتك مشفرة محلياً بـ AES-256-GCM (AndroidKeyStore) ومعزولة سحابياً في Firestore لuid المالك الموثّق فقط.",
+                        "بياناتك مشفرة محلياً بـ AES-256-GCM (AndroidKeyStore) ومعزولة سحابياً في Firestore لـ uid المالك الموثّق فقط.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = NeonTextSecondary
                     )
                     if (ownerSession.authProvider == OwnerAuthProvider.PASSWORD) {
                         if (!ownerSession.emailVerified) {
@@ -881,22 +1449,20 @@ fun SettingsAndBackupScreen(
 
         // Direct APK Distribution Info Card
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PearlOutline),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = ProfitGreen
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Android, contentDescription = null, tint = ProfitGreen)
-                        Text("إصدار التشغيل المباشر (Android APK)", style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                        NeonIconBadge(icon = Icons.Default.Android, tint = ProfitGreen, size = 34.dp, iconSize = 18.dp)
+                        Text("إصدار التشغيل المباشر (Android APK)", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                     }
-                    Text("المعرّف: ${BuildConfig.APPLICATION_ID} • الإصدار: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+                    Text("المعرّف: ${BuildConfig.APPLICATION_ID} • الإصدار: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = ElectricBlue)
                     Text(
                         "التطبيق مهيّأ للتوزيع المباشر بملف APK موقّع خارج Google Play: فعّل «السماح بتثبيت التطبيقات من هذا المصدر» على جهاز المالك ثم افتح ملف app-release.apk للتثبيت.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = NeonTextSecondary
                     )
                 }
             }
@@ -904,14 +1470,12 @@ fun SettingsAndBackupScreen(
 
         // Backup & Export Card
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PearlOutline),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = RoyalPurple
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("النسخ الاحتياطي والاستعادة والتصدير", style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                    Text("النسخ الاحتياطي والاستعادة والتصدير", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                     Button(
                         onClick = {
                             backupCreateLauncher.launch("NationalLogistics_Backup_${System.currentTimeMillis()}.json")
@@ -952,11 +1516,9 @@ fun SettingsAndBackupScreen(
 
         // Alert Threshold Settings Card
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PearlOutline),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = BrightGold
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -964,7 +1526,7 @@ fun SettingsAndBackupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("إعدادات التنبيهات المالية", style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                        Text("إعدادات التنبيهات المالية", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                         Switch(checked = alertsEnabled, onCheckedChange = { alertsEnabled = it })
                     }
                     OutlinedTextField(
@@ -1003,10 +1565,10 @@ fun SettingsAndBackupScreen(
                             )
                         },
                         modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("save_settings_btn"),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color(0xFF070A14)),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("حفظ إعدادات التنبيهات")
+                        Text("حفظ إعدادات التنبيهات", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1020,7 +1582,7 @@ fun SettingsAndBackupScreen(
                 Text(
                     "سجل التدقيق والرقابة (Audit Log) (${bundle.auditLogs.size})",
                     style = MaterialTheme.typography.titleMedium,
-                    color = RoyalPurpleDeep
+                    color = NeonTextPrimary
                 )
             }
         }
@@ -1030,16 +1592,15 @@ fun SettingsAndBackupScreen(
                 Text(
                     "سيتم تسجيل كل عملية إضافة أو تعديل أو حذف أو استعادة أو تصدير هنا تلقائياً بالتاريخ والوقت.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = NeonTextSecondary
                 )
             }
         } else {
             items(bundle.auditLogs.take(40), key = { it.id }) { log ->
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, PearlOutline),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = RoyalPurple,
+                    cornerRadius = 14.dp
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
@@ -1049,12 +1610,12 @@ fun SettingsAndBackupScreen(
                             Text(
                                 "${AuditAction.safeValueOf(log.action).arabicLabel} • ${log.entityType}",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = RoyalPurple
+                                color = ElectricBlue
                             )
                             Text(
                                 MoneyMath.formatDateTime((log.createdAt?.seconds ?: 0L) * 1000L),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = NeonTextSecondary
                             )
                         }
                         Text(log.summary, style = MaterialTheme.typography.bodyMedium)
@@ -1159,76 +1720,3 @@ fun SettingsAndBackupScreen(
     }
 }
 
-@Composable
-private fun VoiceRecordingDialog(
-    onDismiss: () -> Unit,
-    onResult: (String) -> Unit
-) {
-    var spokenText by remember { mutableStateOf("") }
-    val quickPresets = listOf(
-        "صرفت 50,000 جنيه لشراء مواد غذائية وتوريد مدرسي",
-        "استلام دفعة توريد حبوب بقيمة 180,000 جنيه من العملاء",
-        "دفع مصاريف نقل وتوصيل الشحنات 15,000 جنيه",
-        "ما هي إجمالي السيولة النقدية وحسابات البنوك؟",
-        "اعرض تقرير الأرباح والخسائر والمصروفات اليومية",
-        "سداد قسط شيك مستحق للموردين بقيمة 75,000 جنيه"
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Mic, contentDescription = null, tint = RoyalPurple)
-                Text("المسجل الصوتي الذكي - المدير المالي", style = MaterialTheme.typography.titleMedium)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "تحدث أو اختر من الأوامر المالية الجاهزة أدناه للتنفيذ الفوري:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = spokenText,
-                    onValueChange = { spokenText = it },
-                    placeholder = { Text("اكتب أو املِ التعليمات الصوتية هنا...") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4
-                )
-                Text("أوامر صوتية سريعة شائعة:", style = MaterialTheme.typography.labelMedium, color = RoyalPurple)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickPresets.forEach { preset ->
-                        OutlinedButton(
-                            onClick = { spokenText = preset },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, PearlOutline)
-                        ) {
-                            Text(preset, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (spokenText.isNotBlank()) {
-                        onResult(spokenText)
-                        onDismiss()
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("تنفيذ الأمر الصوتي")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إغلاق")
-            }
-        }
-    )
-}

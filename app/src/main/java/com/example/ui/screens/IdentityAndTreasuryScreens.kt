@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,11 +62,13 @@ import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.ExecutiveHeroBanner
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
 
@@ -114,35 +117,46 @@ fun IdentityFinanceScreen(
                 Button(
                     onClick = { showTransferDialog = true },
                     enabled = bundle.accounts.size >= 2,
-                    modifier = Modifier.weight(1f).testTag("open_inter_transfer_btn"),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 8.dp)
+                        .testTag("open_inter_transfer_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = androidx.compose.ui.graphics.Color(0xFF060913))
                 ) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         if (scope == FinancialScope.PERSONAL) "تمويل الشركة / سحب" else "تحويل / تمويل مالك",
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
                 OutlinedButton(
                     onClick = { showAccountDialog = true },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 6.dp),
+                    border = BorderStroke(1.2.dp, ElectricBlue.copy(alpha = 0.72f)),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = ElectricBlue)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("إضافة حساب", maxLines = 1)
+                    Text("إضافة حساب", color = NeonTextPrimary, maxLines = 1)
                 }
             }
         }
 
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = ElectricBlue,
+                cornerRadius = 16.dp
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("ملخص الأداء والرصيد", style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                    Text("ملخص الأداء والرصيد", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("إجمالي الأصول:")
                         Text(MoneyMath.formatMoney(summary.totalAssetsMinor), fontWeight = FontWeight.Bold, color = ElectricBlue)
@@ -178,7 +192,7 @@ fun IdentityFinanceScreen(
             Text(
                 "الحسابات والخزائن (${accounts.size})",
                 style = MaterialTheme.typography.titleMedium,
-                color = RoyalPurpleDeep
+                color = NeonTextPrimary
             )
         }
 
@@ -208,15 +222,15 @@ fun IdentityFinanceScreen(
             Text(
                 "أحدث الحركات (${txs.size}) • الالتزامات (${liabilities.size})",
                 style = MaterialTheme.typography.titleMedium,
-                color = RoyalPurpleDeep
+                color = NeonTextPrimary
             )
         }
 
         items(txs.take(15), key = { it.id }) { tx ->
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = RoyalPurple,
+                cornerRadius = 14.dp
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp).fillMaxWidth(),
@@ -235,7 +249,7 @@ fun IdentityFinanceScreen(
                         MoneyMath.formatMoney(tx.amountMinor, tx.currency),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = RoyalPurpleDeep
+                        color = NeonTextPrimary
                     )
                 }
             }
@@ -428,10 +442,10 @@ private fun AccountCard(
     val reconciledExpected = account.openingBalanceMinor + netTxDelta
     val isReconciled = reconciledExpected == account.currentBalanceMinor
 
-    Card(
+    NeonGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        accentColor = if (account.currentBalanceMinor >= 0L) ElectricBlue else LossRed,
+        cornerRadius = 16.dp
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -451,7 +465,7 @@ private fun AccountCard(
                     MoneyMath.formatMoney(account.currentBalanceMinor, account.currency),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (account.currentBalanceMinor >= 0L) RoyalPurpleDeep else LossRed
+                    color = if (account.currentBalanceMinor >= 0L) ElectricBlue else LossRed
                 )
             }
 
@@ -731,7 +745,7 @@ private fun AccountStatementDialog(
                 Text(
                     "الرصيد الحالي: ${MoneyMath.formatMoney(account.currentBalanceMinor, account.currency)}",
                     fontWeight = FontWeight.Bold,
-                    color = RoyalPurpleDeep
+                    color = ElectricBlue
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 if (transactions.isEmpty()) {

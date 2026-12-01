@@ -62,13 +62,17 @@ import com.example.data.auth.OwnerAuthManager
 import com.example.data.auth.OwnerAuthOutcome
 import com.example.data.auth.OwnerSession
 import com.example.ui.components.CrispCompanyLogo
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.NeonScreenBackground
 import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.PearlBackground
-import com.example.ui.theme.PearlOutline
+import com.example.ui.theme.NeonBackground
+import com.example.ui.theme.NeonOutline
+import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
+import com.example.ui.theme.OnWarningAmberContainer
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.ProfitGreenContainer
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import kotlinx.coroutines.launch
@@ -116,145 +120,141 @@ fun AuthScreen(
         }
     }
 
-    Box(
+    NeonScreenBackground(
         modifier = Modifier
             .fillMaxSize()
-            .background(PearlBackground)
             .safeDrawingPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 440.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            CrispCompanyLogo(size = 104.dp)
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                CrispCompanyLogo(size = 104.dp)
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "المدير المالي الذكي",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = RoyalPurpleDeep,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "الشركة الوطنية اللوجستية",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = ElectricBlue,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-            }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "المدير المالي الذكي",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = NeonTextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "الشركة الوطنية اللوجستية",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ElectricBlue,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
-            if (!isOnline) {
-                Surface(
-                    color = WarningAmberContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                if (!isOnline) {
+                    Surface(
+                        color = WarningAmberContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = WarningAmber)
-                        Text(
-                            text = "وضع عدم الاتصال: يعمل التطبيق محلياً وبشكل مشفر ومستقر تماماً.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF5A3700)
-                        )
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CloudOff, contentDescription = null, tint = WarningAmber)
+                            Text(
+                                text = "وضع عدم الاتصال: يعمل التطبيق محلياً وبشكل مشفر ومستقر تماماً.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnWarningAmberContainer
+                            )
+                        }
                     }
                 }
-            }
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, PearlOutline),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                NeonGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    accentColor = RoyalPurple,
+                    cornerRadius = 22.dp
                 ) {
-                    errorMessage?.let { err ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = err,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
-                    infoMessage?.let { info ->
-                        Surface(
-                            color = ProfitGreenContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = info,
-                                color = ProfitGreen,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
-                    // 1-Click Instant Owner Login (Guaranteed, zero friction)
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            infoMessage = null
-                            isLoading = true
-                            scope.launch {
-                                val res = ownerAuthManager.loginAsInstantOwner(email.ifBlank { "hamzaelhelaly15@gmail.com" })
-                                isLoading = false
-                                handleOutcome(res)
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        errorMessage?.let { err ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = err,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
                             }
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("instant_owner_login_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen)
-                    ) {
-                        Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "دخول فوري كمالك للنظام (بدون تعقيدات)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = PearlOutline)
-                        Text(
-                            text = "  أو تسجيل الدخول التقليدي  ",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = PearlOutline)
-                    }
+                        infoMessage?.let { info ->
+                            Surface(
+                                color = ProfitGreenContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = info,
+                                    color = ProfitGreen,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        // 1-Click Instant Owner Login (Guaranteed, zero friction)
+                        Button(
+                            onClick = {
+                                errorMessage = null
+                                infoMessage = null
+                                isLoading = true
+                                scope.launch {
+                                    val res = ownerAuthManager.loginAsInstantOwner(email.ifBlank { "hamzaelhelaly15@gmail.com" })
+                                    isLoading = false
+                                    handleOutcome(res)
+                                }
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .testTag("instant_owner_login_btn"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = Color(0xFF041A0E))
+                        ) {
+                            Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "دخول فوري كمالك للنظام",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HorizontalDivider(modifier = Modifier.weight(1f), color = NeonOutline)
+                            Text(
+                                text = "  أو تسجيل الدخول التقليدي  ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeonTextSecondary
+                            )
+                            HorizontalDivider(modifier = Modifier.weight(1f), color = NeonOutline)
+                        }
 
                     OutlinedTextField(
                         value = email,
@@ -326,28 +326,29 @@ fun AuthScreen(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            errorMessage = null
-                            infoMessage = null
-                            isLoading = true
-                            scope.launch {
-                                val res = ownerAuthManager.signInWithGoogle(context, credentialManager)
-                                isLoading = false
-                                handleOutcome(res)
-                            }
-                        },
-                        enabled = !isLoading && isOnline,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("google_sign_in_button"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(
-                            text = "تسجيل الدخول بحساب Google",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                infoMessage = null
+                                isLoading = true
+                                scope.launch {
+                                    val res = ownerAuthManager.signInWithGoogle(context, credentialManager)
+                                    isLoading = false
+                                    handleOutcome(res)
+                                }
+                            },
+                            enabled = !isLoading && isOnline,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("google_sign_in_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = "تسجيل الدخول بحساب Google",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                 }
             }

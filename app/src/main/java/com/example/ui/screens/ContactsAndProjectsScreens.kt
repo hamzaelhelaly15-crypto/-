@@ -58,11 +58,13 @@ import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
 
@@ -87,12 +89,15 @@ fun ContactsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleLarge, color = RoyalPurpleDeep)
+                    Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
                     Text("${bundle.contacts.size} جهة مسجلة", style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
                     onClick = { showAddDialog = true },
-                    modifier = Modifier.testTag("add_contact_btn"),
+                    modifier = Modifier
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                        .testTag("add_contact_btn"),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
@@ -114,10 +119,10 @@ fun ContactsScreen(
             }
         } else {
             items(bundle.contacts, key = { it.id }) { c ->
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = if (c.remainingBalanceMinor >= 0L) ProfitGreen else LossRed,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
@@ -213,12 +218,15 @@ fun ProjectsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("المشروعات والعقود", style = MaterialTheme.typography.titleLarge, color = RoyalPurpleDeep)
+                    Text("المشروعات والعقود", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
                     Text("${summaries.size} مشروع / عقد مسجل", style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
                     onClick = { showAddProject = true },
-                    modifier = Modifier.testTag("add_project_btn"),
+                    modifier = Modifier
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                        .testTag("add_project_btn"),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
@@ -241,10 +249,10 @@ fun ProjectsScreen(
         } else {
             items(summaries, key = { it.project.id }) { ps ->
                 val p = ps.project
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = if (ps.netProfitMinor >= 0L) ElectricBlue else LossRed,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -432,7 +440,7 @@ private fun ContactStatementDialog(
                 Text(
                     "الرصيد المتبقي: ${MoneyMath.formatMoney(contact.remainingBalanceMinor, contact.currency)}",
                     fontWeight = FontWeight.Bold,
-                    color = RoyalPurpleDeep
+                    color = ElectricBlue
                 )
                 HorizontalDivider()
                 if (transactions.isEmpty()) {

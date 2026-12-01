@@ -58,12 +58,13 @@ import com.example.data.model.TxScope
 import com.example.domain.FinancialEngine
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyFinanceState
+import com.example.ui.components.NeonGlassCard
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
 import java.util.Calendar
@@ -420,7 +421,7 @@ fun ReportsScreen(
                 Text(
                     text = "التقارير المالية والتحليلية",
                     style = MaterialTheme.typography.titleLarge,
-                    color = RoyalPurpleDeep
+                    color = NeonTextPrimary
                 )
                 Text(
                     text = "تقارير مطابقة للقيود المسجلة مع تصدير Excel (CSV) وPDF باللغة العربية",
@@ -531,10 +532,10 @@ fun ReportsScreen(
 
         // Report Output Card
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = RoyalPurple,
+                cornerRadius = 18.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -551,7 +552,7 @@ fun ReportsScreen(
                             Text(
                                 text = selectedReport.arabicLabel,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = RoyalPurpleDeep
+                                color = NeonTextPrimary
                             )
                         }
                         Surface(

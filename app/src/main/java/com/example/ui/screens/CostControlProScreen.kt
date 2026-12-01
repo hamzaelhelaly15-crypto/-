@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,12 +77,14 @@ import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.ExecutiveHeroBanner
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
 
@@ -158,13 +161,13 @@ private fun CostControlDashboardTab(bundle: FinanceDashboardBundle) {
         }
 
         item {
-            Card(
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                accentColor = ElectricBlue,
+                cornerRadius = 16.dp
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("مؤشرات الرقابة الحرجة", style = MaterialTheme.typography.titleMedium, color = RoyalPurpleDeep)
+                    Text("مؤشرات الرقابة الحرجة", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("أصناف وصلت للحد الأدنى:")
                         Text("${lowStockItems.size}", fontWeight = FontWeight.Bold, color = if (lowStockItems.isNotEmpty()) LossRed else ProfitGreen)
@@ -190,10 +193,10 @@ private fun CostControlDashboardTab(bundle: FinanceDashboardBundle) {
                 val totalWorkingCap = bundle.cateringCostings.sumOf {
                     FinancialEngine.calculateCateringCosting(it).workingCapitalRequiredMinor
                 }
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
+                    accentColor = ElectricBlue,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text("رأس المال العامل المطلوب لعقود الإعاشة المسجلة", style = MaterialTheme.typography.titleSmall)
@@ -221,7 +224,12 @@ private fun InventoryAndMovementsTab(
         item {
             Button(
                 onClick = { showAddItem = true },
-                modifier = Modifier.fillMaxWidth().testTag("add_inventory_item_btn"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .testTag("add_inventory_item_btn"),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
@@ -243,10 +251,10 @@ private fun InventoryAndMovementsTab(
         } else {
             items(bundle.inventoryItems, key = { it.id }) { item ->
                 val unit = MeasurementUnit.safeValueOf(item.baseUnit)
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = ElectricBlue,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -261,7 +269,7 @@ private fun InventoryAndMovementsTab(
                                 "${MoneyMath.formatQty(item.currentQtyScaled)} ${unit.arabicLabel}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = RoyalPurpleDeep
+                                color = ElectricBlue
                             )
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -286,10 +294,10 @@ private fun InventoryAndMovementsTab(
                 Text("سجل حركات المخزون وأسعار الموردين (${bundle.stockMovements.size})", style = MaterialTheme.typography.titleMedium)
             }
             items(bundle.stockMovements.take(15), key = { it.id }) { m ->
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    accentColor = RoyalPurple,
+                    cornerRadius = 14.dp
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -341,7 +349,12 @@ private fun RecipesCostingTab(
         item {
             Button(
                 onClick = { showAddRecipe = true },
-                modifier = Modifier.fillMaxWidth().testTag("add_recipe_btn"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .testTag("add_recipe_btn"),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
@@ -363,10 +376,10 @@ private fun RecipesCostingTab(
         } else {
             items(bundle.recipes, key = { it.id }) { recipe ->
                 val b = FinancialEngine.calculateRecipeCost(recipe)
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = if (b.grossProfitPerServingMinor >= 0L) ProfitGreen else LossRed,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -378,7 +391,7 @@ private fun RecipesCostingTab(
                                 MoneyMath.formatMoney(b.costPerServingMinor, recipe.currency),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = RoyalPurpleDeep
+                                color = ElectricBlue
                             )
                         }
                         HorizontalDivider()
@@ -455,7 +468,12 @@ private fun ProductionMonitoringTab(
             Button(
                 onClick = { showAddRun = true },
                 enabled = bundle.recipes.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().testTag("add_production_run_btn"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .testTag("add_production_run_btn"),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
@@ -479,10 +497,10 @@ private fun ProductionMonitoringTab(
         } else {
             items(variances, key = { it.run.id }) { v ->
                 val r = v.run
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = if (v.isAnomaly) LossRed else ProfitGreen,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -556,7 +574,12 @@ private fun CateringCostingTab(
         item {
             Button(
                 onClick = { showAdd = true },
-                modifier = Modifier.fillMaxWidth().testTag("add_catering_costing_btn"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .testTag("add_catering_costing_btn"),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
@@ -567,13 +590,13 @@ private fun CateringCostingTab(
 
         if (bundle.cateringCostings.isNotEmpty()) {
             item {
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                    accentColor = RoyalPurple,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Text("محاكي الحساسية (What-If Simulation)", style = MaterialTheme.typography.titleSmall, color = RoyalPurpleDeep)
+                        Text("محاكي الحساسية (What-If Simulation)", style = MaterialTheme.typography.titleSmall, color = NeonTextPrimary)
                         Text("تغير أسعار الغذاء: ${foodDelta.toInt()}%", style = MaterialTheme.typography.bodySmall)
                         Slider(value = foodDelta.toFloat(), onValueChange = { foodDelta = it.toDouble() }, valueRange = -25f..50f)
                         Text("تغير تكلفة العمالة: ${laborDelta.toInt()}%", style = MaterialTheme.typography.bodySmall)
@@ -598,10 +621,10 @@ private fun CateringCostingTab(
         } else {
             items(bundle.cateringCostings, key = { it.id }) { c ->
                 val b = FinancialEngine.calculateCateringCosting(c, whatIf)
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = if (b.netProfitMinor >= 0L) ProfitGreen else LossRed,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -686,7 +709,12 @@ private fun ExportCostingTab(
         item {
             Button(
                 onClick = { showAdd = true },
-                modifier = Modifier.fillMaxWidth().testTag("add_export_costing_btn"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .testTag("add_export_costing_btn"),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
@@ -708,10 +736,10 @@ private fun ExportCostingTab(
         } else {
             items(bundle.exportCostings, key = { it.id }) { e ->
                 val b = FinancialEngine.calculateExportCosting(e)
-                Card(
+                NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    accentColor = ElectricBlue,
+                    cornerRadius = 16.dp
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

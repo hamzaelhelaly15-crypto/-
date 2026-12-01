@@ -7,7 +7,10 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiFinancialAssistantService
+import com.example.ai.AssistantCommandEngine
+import com.example.ai.AssistantExecutionOutcome
 import com.example.ai.ParsedVoiceTransaction
+import com.example.ai.PendingAssistantAction
 import com.example.core.MoneyMath
 import com.example.data.model.AssetRecord
 import com.example.data.model.AuditAction
@@ -184,8 +187,13 @@ class FinanceViewModel(
     private val _isAiBusy = MutableStateFlow(false)
     val isAiBusy: StateFlow<Boolean> = _isAiBusy.asStateFlow()
 
+    private val commandEngine = AssistantCommandEngine(repository, aiService)
+
     private val _pendingVoiceTx = MutableStateFlow<ParsedVoiceTransaction?>(null)
     val pendingVoiceTx: StateFlow<ParsedVoiceTransaction?> = _pendingVoiceTx.asStateFlow()
+
+    private val _pendingAssistantAction = MutableStateFlow<PendingAssistantAction?>(null)
+    val pendingAssistantAction: StateFlow<PendingAssistantAction?> = _pendingAssistantAction.asStateFlow()
 
     private val _lastSpokenReply = MutableStateFlow<String?>(null)
     val lastSpokenReply: StateFlow<String?> = _lastSpokenReply.asStateFlow()
@@ -520,52 +528,64 @@ class FinanceViewModel(
         }
     }
 
-    // --- AI Financial Assistant ---
-    fun askAiAssistant(question: String, bundle: FinanceDashboardBundle, speakReply: Boolean = false) {
-        if (question.isBlank() || _isAiBusy.value) return
-        if (!syncStatus.value.isOnline) {
-            _aiError.value = "المساعد الذكي يتطلب اتصالاً بالإنترنت؛ جميع العمليات المالية والحسابات المحلية تعمل دون اتصال."
-            return
-        }
-        val userMsg = AiChatMessage(id = "u_${System.currentTimeMillis()}", fromUser = true, text = question.trim())
+    // --- Smart Financial Assistant Command Execution Layer ---
+    fun executeAssistantPrompt(prompt: String, speakReply: Boolean = false) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty() || _isAiBusy.value) return
+
+        val userMsg = AiChatMessage(
+            id = "u_${System.currentTimeMillis()}",
+            fromUser = true,
+            text = trimmed
+        )
         _aiMessages.update { it + userMsg }
         _aiError.value = null
         _isAiBusy.value = true
-        _aiStreamingText.value = ""
+        _aiStreamingText.value = null
 
         viewModelScope.launch {
             try {
-                val contextText = aiService.buildLiveFinancialContext(
-                    overview = bundle.overview,
-                    accounts = bundle.accounts,
-                    prioritizedDebts = bundle.prioritizedDebts,
-                    projectSummaries = bundle.projectSummaries,
-                    inventoryItems = bundle.inventoryItems,
-                    recipes = bundle.recipes
-                )
-                var finalText = ""
-                aiService.streamFinancialAnswer(question.trim(), contextText).collect { partial ->
-                    finalText = partial
-                    _aiStreamingText.value = partial
-                }
-                _aiMessages.update {
-                    it + AiChatMessage(
-                        id = "a_${System.currentTimeMillis()}",
-                        fromUser = false,
-                        text = finalText
+                when (
+                    val outcome = commandEngine.processPrompt(
+                        prompt = trimmed,
+                        pendingAction = _pendingAssistantAction.value,
+                        isOnline = syncStatus.value.isOnline
                     )
-                }
-                if (speakReply) {
-                    _lastSpokenReply.value = finalText
+                ) {
+                    is AssistantExecutionOutcome.Reply -> {
+                        if (outcome.pendingAction != null) {
+                            _pendingAssistantAction.value = outcome.pendingAction
+                        } else if (outcome.actionSucceeded || trimmed in setOf("إلغاء", "الغاء", "تراجع", "لا", "ارفض")) {
+                            _pendingAssistantAction.value = null
+                        }
+                        appendAssistantReply(outcome.text, speakReply)
+                    }
+
+                    is AssistantExecutionOutcome.NeedsGeminiStream -> {
+                        var finalText = ""
+                        aiService.streamFinancialAnswer(outcome.question, outcome.context).collect { partial ->
+                            finalText = partial
+                            _aiStreamingText.value = partial
+                        }
+                        appendAssistantReply(finalText, speakReply)
+                    }
+
+                    is AssistantExecutionOutcome.Unauthorized -> {
+                        _aiError.value = outcome.message
+                    }
+
+                    is AssistantExecutionOutcome.Error -> {
+                        _aiError.value = outcome.message
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e("FinanceVM", "AI request timed out", e)
-                _aiError.value = "انتهت مهلة الاتصال بالمساعد الذكي (60 ثانية). يرجى المحاولة مجدداً."
+                _aiError.value = "انتهت مهلة الاتصال بالمساعد الذكي (60 ثانية). يمكنك تنفيذ الأوامر المباشرة دون إنترنت."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("FinanceVM", "AI request failed", e)
-                _aiError.value = e.localizedMessage ?: "تعذر الحصول على رد من المساعد الذكي."
+                Log.e("FinanceVM", "Assistant execution failed", e)
+                _aiError.value = e.localizedMessage ?: "تعذر تنفيذ الأمر المالي حالياً."
             } finally {
                 _aiStreamingText.value = null
                 _isAiBusy.value = false
@@ -573,29 +593,68 @@ class FinanceViewModel(
         }
     }
 
-    fun parseVoiceCommandToTransaction(spokenText: String) {
-        if (spokenText.isBlank() || _isAiBusy.value) return
-        if (!syncStatus.value.isOnline) {
-            _aiError.value = "تحليل الأوامر الصوتية بالذكاء الاصطناعي يتطلب اتصالاً بالإنترنت؛ يمكنك تسجيل المعاملات يدوياً دون اتصال."
-            return
-        }
+    fun confirmPendingAssistantAction(speakReply: Boolean = false) {
+        val pending = _pendingAssistantAction.value ?: return
+        if (_isAiBusy.value) return
         _isAiBusy.value = true
         _aiError.value = null
+
         viewModelScope.launch {
             try {
-                val parsed = aiService.parseVoiceOrTextTransaction(spokenText)
-                _pendingVoiceTx.value = parsed
-            } catch (e: TimeoutCancellationException) {
-                _aiError.value = "انتهت مهلة تحليل الأمر الصوتي."
+                when (val outcome = commandEngine.confirmPendingAction(pending)) {
+                    is AssistantExecutionOutcome.Reply -> {
+                        if (outcome.actionSucceeded) {
+                            _pendingAssistantAction.value = null
+                            _feedbackMessage.value = "تم تنفيذ العملية وحفظها في قاعدة البيانات"
+                        }
+                        appendAssistantReply(outcome.text, speakReply)
+                    }
+                    is AssistantExecutionOutcome.Unauthorized -> {
+                        _aiError.value = outcome.message
+                    }
+                    is AssistantExecutionOutcome.Error -> {
+                        _aiError.value = outcome.message
+                    }
+                    is AssistantExecutionOutcome.NeedsGeminiStream -> Unit
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("FinanceVM", "Voice transaction parsing failed", e)
-                _aiError.value = e.localizedMessage ?: "تعذر تفسير الأمر الصوتي إلى معاملة."
+                _aiError.value = e.localizedMessage ?: "فشل تنفيذ العملية المعلّقة في قاعدة البيانات."
             } finally {
                 _isAiBusy.value = false
             }
         }
+    }
+
+    fun cancelPendingAssistantAction() {
+        val pending = _pendingAssistantAction.value ?: return
+        _pendingAssistantAction.value = null
+        appendAssistantReply("تم إلغاء (${pending.summaryTitle}) دون أي تغيير في قاعدة البيانات.", speakReply = false)
+    }
+
+    fun clearAssistantChat() {
+        _aiMessages.value = emptyList()
+        _aiError.value = null
+        _pendingAssistantAction.value = null
+        _aiStreamingText.value = null
+    }
+
+    private fun appendAssistantReply(text: String, speakReply: Boolean) {
+        _aiMessages.update {
+            it + AiChatMessage(
+                id = "a_${System.currentTimeMillis()}_${it.size}",
+                fromUser = false,
+                text = text
+            )
+        }
+        if (speakReply) {
+            _lastSpokenReply.value = text
+        }
+    }
+
+    fun askAiAssistant(question: String, @Suppress("UNUSED_PARAMETER") bundle: FinanceDashboardBundle, speakReply: Boolean = false) {
+        executeAssistantPrompt(question, speakReply)
     }
 
     fun dismissPendingVoiceTx() {

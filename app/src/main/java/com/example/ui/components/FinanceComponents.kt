@@ -53,9 +53,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -73,13 +77,17 @@ import com.example.data.sync.SyncStatusSummary
 import com.example.data.sync.SyncVisualState
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.LossRedContainer
-import com.example.ui.theme.PearlOutline
+import com.example.ui.theme.NeonBackground
+import com.example.ui.theme.NeonGlassSurface
+import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
+import com.example.ui.theme.OnWarningAmberContainer
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.ProfitGreenContainer
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleDeep
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import kotlin.math.max
@@ -101,6 +109,125 @@ fun CrispCompanyLogo(
 }
 
 @Composable
+fun NeonScreenBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .background(NeonBackground)
+            .drawBehind {
+                // Crisp edge-only ambient glow so middle cards and text remain razor-sharp
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(RoyalPurple.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width * 0.92f, size.height * 0.04f),
+                        radius = size.maxDimension * 0.34f
+                    ),
+                    radius = size.maxDimension * 0.34f,
+                    center = Offset(size.width * 0.92f, size.height * 0.04f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(ElectricBlue.copy(alpha = 0.10f), Color.Transparent),
+                        center = Offset(size.width * 0.08f, size.height * 0.94f),
+                        radius = size.maxDimension * 0.34f
+                    ),
+                    radius = size.maxDimension * 0.34f,
+                    center = Offset(size.width * 0.08f, size.height * 0.94f)
+                )
+            }
+    ) {
+        content()
+    }
+}
+
+fun Modifier.neonOutwardPop(
+    accentColor: Color,
+    cornerRadius: Dp = 16.dp,
+    elevation: Dp = 10.dp
+): Modifier = this.shadow(
+    elevation = elevation,
+    shape = RoundedCornerShape(cornerRadius),
+    clip = false,
+    ambientColor = accentColor.copy(alpha = 0.72f),
+    spotColor = accentColor.copy(alpha = 0.68f)
+)
+
+@Composable
+fun NeonGlassCard(
+    modifier: Modifier = Modifier,
+    accentColor: Color = ElectricBlue,
+    cornerRadius: Dp = 18.dp,
+    containerColor: Color = NeonGlassSurface,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val borderBrush = Brush.linearGradient(
+        colors = listOf(
+            accentColor.copy(alpha = 0.88f),
+            ElectricBlue.copy(alpha = 0.58f),
+            RoyalPurple.copy(alpha = 0.52f)
+        )
+    )
+    Card(
+        modifier = modifier
+            .neonOutwardPop(accentColor = accentColor, cornerRadius = cornerRadius, elevation = 10.dp)
+            .then(
+                if (onClick != null) Modifier.minimumInteractiveComponentSize().clickable(onClick = onClick) else Modifier
+            ),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.25.dp, borderBrush),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.11f),
+                        0.28f to Color.Transparent,
+                        1.0f to accentColor.copy(alpha = 0.04f)
+                    )
+                )
+        ) {
+            Column(content = content)
+        }
+    }
+}
+
+@Composable
+fun NeonIconBadge(
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp,
+    contentDescription: String? = null
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = modifier
+            .size(size)
+            .neonOutwardPop(accentColor = tint, cornerRadius = 12.dp, elevation = 6.dp),
+        shape = shape,
+        color = tint.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.62f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
 fun SyncStatusBadge(
     syncStatus: SyncStatusSummary,
     onClick: () -> Unit,
@@ -108,26 +235,26 @@ fun SyncStatusBadge(
 ) {
     val (bgColor, fgColor, icon, label) = when (syncStatus.visualState) {
         SyncVisualState.SYNCED -> Quad(
-            ProfitGreenContainer,
+            ProfitGreenContainer.copy(alpha = 0.85f),
             ProfitGreen,
             Icons.Default.CloudDone,
             "متصل"
         )
         SyncVisualState.SYNCING -> Quad(
-            Color(0xFFE5F0FF),
+            ElectricBlueContainer.copy(alpha = 0.85f),
             ElectricBlue,
             Icons.Default.CloudSync,
             "مزامنة..."
         )
         SyncVisualState.PENDING -> Quad(
             WarningAmberContainer,
-            WarningAmber,
+            OnWarningAmberContainer,
             Icons.Default.CloudQueue,
             "معلّق (${syncStatus.pendingCount})"
         )
         SyncVisualState.OFFLINE -> Quad(
-            Color(0xFFEEEAF5),
-            Color(0xFF4F4660),
+            Color(0xFF1D243C),
+            NeonTextSecondary,
             Icons.Default.CloudOff,
             if (syncStatus.pendingCount > 0) "محلي (${syncStatus.pendingCount})" else "غير متصل"
         )
@@ -143,7 +270,7 @@ fun SyncStatusBadge(
         onClick = onClick,
         color = bgColor,
         shape = RoundedCornerShape(50.dp),
-        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.28f)),
+        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.45f)),
         modifier = modifier.testTag("sync_status_badge")
     ) {
         Row(
@@ -182,18 +309,39 @@ fun ExecutiveHeroBanner(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = RoyalPurpleDeep),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .neonOutwardPop(accentColor = RoyalPurple, cornerRadius = 22.dp, elevation = 12.dp),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = BorderStroke(
+            1.4.dp,
+            Brush.linearGradient(
+                listOf(RoyalPurple.copy(alpha = 0.90f), ElectricBlue.copy(alpha = 0.85f), BrightGold.copy(alpha = 0.65f))
+            )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column {
-            // Crisp Gold Executive Top Accent Strip
+        Column(
+            modifier = Modifier.background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xE625114A),
+                        Color(0xE6131E3E),
+                        Color(0xE60B2942)
+                    )
+                )
+            )
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp)
-                    .background(BrightGold)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(RoyalPurple, ElectricBlue, BrightGold)
+                        )
+                    )
             )
             Column(
                 modifier = Modifier.padding(18.dp),
@@ -208,7 +356,7 @@ fun ExecutiveHeroBanner(
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.White,
+                            color = NeonTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -216,31 +364,32 @@ fun ExecutiveHeroBanner(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = NeonTextSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
-                        color = BrightGold.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.45f))
+                        color = BrightGold.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.55f))
                     ) {
                         Text(
                             text = "EGP ج.م",
-                            color = Color(0xFFFFE58F),
+                            color = BrightGold,
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = primaryMetricLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.8f)
+                        color = NeonTextSecondary
                     )
                     Text(
                         text = primaryMetricValue,
@@ -253,8 +402,9 @@ fun ExecutiveHeroBanner(
                 }
 
                 Surface(
-                    color = Color.White.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.30f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -265,7 +415,7 @@ fun ExecutiveHeroBanner(
                         Text(
                             text = secondaryMetricLabel,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.9f),
+                            color = NeonTextPrimary,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -274,7 +424,7 @@ fun ExecutiveHeroBanner(
                         Text(
                             text = secondaryMetricValue,
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color(0xFFFFE58F),
+                            color = BrightGold,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -295,39 +445,28 @@ fun FinancialKpiCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    Card(
-        modifier = modifier.then(
-            if (onClick != null) Modifier.minimumInteractiveComponentSize().clickable(onClick = onClick) else Modifier
-        ),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, PearlOutline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    NeonGlassCard(
+        modifier = modifier,
+        accentColor = accentColor,
+        cornerRadius = 18.dp,
+        onClick = onClick
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.10f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                NeonIconBadge(
+                    icon = icon,
+                    tint = accentColor,
+                    size = 34.dp,
+                    iconSize = 18.dp
+                )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = NeonTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -335,7 +474,7 @@ fun FinancialKpiCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = NeonTextPrimary,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -344,7 +483,7 @@ fun FinancialKpiCard(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = NeonTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -365,12 +504,10 @@ fun FinancialComparisonChart(
         .maxOf { kotlin.math.abs(it) }
         .toFloat()
 
-    Card(
+    NeonGlassCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, PearlOutline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        accentColor = RoyalPurple,
+        cornerRadius = 18.dp
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -379,7 +516,7 @@ fun FinancialComparisonChart(
             Text(
                 text = "المؤشر المالي المرئي",
                 style = MaterialTheme.typography.titleMedium,
-                color = RoyalPurpleDeep
+                color = NeonTextPrimary
             )
             val bars = listOf(
                 Triple("إجمالي الأصول", assetsMinor.coerceAtLeast(0L), ElectricBlue),
@@ -388,7 +525,7 @@ fun FinancialComparisonChart(
                 Triple("المصروفات التشغيلية", expenseMinor.coerceAtLeast(0L), BrightGold)
             )
             bars.forEach { (label, amount, color) ->
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -397,6 +534,7 @@ fun FinancialComparisonChart(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.bodySmall,
+                            color = NeonTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -413,10 +551,10 @@ fun FinancialComparisonChart(
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(9.dp)
                     ) {
                         drawRoundRect(
-                            color = Color(0xFFEEEAF5),
+                            color = Color(0x28FFFFFF),
                             cornerRadius = CornerRadius(6f, 6f),
                             size = size
                         )
@@ -445,43 +583,33 @@ fun EmptyFinanceState(
     onAction: (() -> Unit)? = null,
     testTag: String = "empty_state_action"
 ) {
-    Card(
+    NeonGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, PearlOutline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        accentColor = ElectricBlue,
+        cornerRadius = 18.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(RoyalPurple.copy(alpha = 0.10f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = RoyalPurple,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            NeonIconBadge(
+                icon = icon,
+                tint = ElectricBlue,
+                size = 52.dp,
+                iconSize = 26.dp
+            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = NeonTextPrimary
             )
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = NeonTextSecondary
             )
             if (actionLabel != null && onAction != null) {
                 Button(

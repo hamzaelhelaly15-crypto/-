@@ -53,8 +53,33 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import com.example.domain.CombinedFinancialOverview
+import com.example.domain.DebtPriorityItem
+import com.example.domain.FinancialEngine
+import com.example.domain.ProjectFinancialSummary
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
+
+data class LiveFinancialSnapshot(
+    val userId: String,
+    val accounts: List<FinancialAccount>,
+    val assets: List<AssetRecord>,
+    val liabilities: List<LiabilityRecord>,
+    val contacts: List<ContactRecord>,
+    val projects: List<ProjectRecord>,
+    val transactions: List<TransactionRecord>,
+    val inventoryItems: List<InventoryItem>,
+    val stockMovements: List<StockMovement>,
+    val recipes: List<RecipeRecord>,
+    val productionRuns: List<ProductionRun>,
+    val cateringCostings: List<CateringCosting>,
+    val exportCostings: List<ExportCosting>,
+    val settings: UserSettings,
+    val overview: CombinedFinancialOverview,
+    val projectSummaries: List<ProjectFinancialSummary>,
+    val prioritizedDebts: List<DebtPriorityItem>
+)
 
 class FinancialRepository(
     private val roomDb: AppDatabase,
@@ -95,9 +120,12 @@ class FinancialRepository(
         networkProvider = networkProvider
     )
 
-    private fun requireUserId(): String =
+    fun authorizedUserIdOrNull(): String? =
         uidProvider()?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب المالك أولاً.")
+
+    private fun requireUserId(): String =
+        authorizedUserIdOrNull()
+            ?: throw IllegalStateException("غير مصرح: يجب تسجيل الدخول بحساب المالك المعتمد أولاً.")
 
     private fun userEmail(): String =
         emailProvider().ifBlank { "owner" }
@@ -1419,6 +1447,189 @@ class FinancialRepository(
             }
             triggerBackgroundSync(uid)
             Result.success(count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun <T> loadCollectionDirect(
+        uid: String,
+        collection: String,
+        decoder: (String) -> T
+    ): List<T> = financialDao.getAllInCollection(uid, collection).mapNotNull { row ->
+        runCatching { decoder(CryptoBox.decrypt(row.encryptedPayload)) }.getOrNull()
+    }
+
+    suspend fun loadLiveSnapshot(): LiveFinancialSnapshot = withContext(Dispatchers.IO) {
+        val uid = requireUserId()
+        val accounts = loadCollectionDirect(uid, CollectionNames.ACCOUNTS, LocalJsonCodec::decodeAccount)
+            .sortedBy { it.name }
+        val assets = loadCollectionDirect(uid, CollectionNames.ASSETS, LocalJsonCodec::decodeAsset)
+            .sortedByDescending { it.valuationDateMillis }
+        val liabilities = loadCollectionDirect(uid, CollectionNames.LIABILITIES, LocalJsonCodec::decodeLiability)
+            .sortedBy { it.dueDateMillis }
+        val contacts = loadCollectionDirect(uid, CollectionNames.CONTACTS, LocalJsonCodec::decodeContact)
+            .sortedBy { it.name }
+        val projects = loadCollectionDirect(uid, CollectionNames.PROJECTS, LocalJsonCodec::decodeProject)
+            .sortedByDescending { it.startDateMillis }
+        val transactions = loadCollectionDirect(uid, CollectionNames.TRANSACTIONS, LocalJsonCodec::decodeTransaction)
+            .sortedByDescending { it.txDateMillis }
+        val inventoryItems = loadCollectionDirect(uid, CollectionNames.INVENTORY_ITEMS, LocalJsonCodec::decodeInventoryItem)
+            .sortedBy { it.name }
+        val stockMovements = loadCollectionDirect(uid, CollectionNames.STOCK_MOVEMENTS, LocalJsonCodec::decodeStockMovement)
+            .sortedByDescending { it.movementDateMillis }
+        val recipes = loadCollectionDirect(uid, CollectionNames.RECIPES, LocalJsonCodec::decodeRecipe)
+            .sortedBy { it.name }
+        val productionRuns = loadCollectionDirect(uid, CollectionNames.PRODUCTION_RUNS, LocalJsonCodec::decodeProductionRun)
+            .sortedByDescending { it.runDateMillis }
+        val cateringCostings = loadCollectionDirect(uid, CollectionNames.CATERING_COSTINGS, LocalJsonCodec::decodeCateringCosting)
+            .sortedBy { it.contractTitle }
+        val exportCostings = loadCollectionDirect(uid, CollectionNames.EXPORT_COSTINGS, LocalJsonCodec::decodeExportCosting)
+            .sortedBy { it.shipmentName }
+        val settings = financialDao.getRecord(uid, CollectionNames.SETTINGS, SETTINGS_DOC_ID)
+            ?.let { runCatching { LocalJsonCodec.decodeSettings(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+            ?: UserSettings(id = SETTINGS_DOC_ID, userId = uid)
+
+        LiveFinancialSnapshot(
+            userId = uid,
+            accounts = accounts,
+            assets = assets,
+            liabilities = liabilities,
+            contacts = contacts,
+            projects = projects,
+            transactions = transactions,
+            inventoryItems = inventoryItems,
+            stockMovements = stockMovements,
+            recipes = recipes,
+            productionRuns = productionRuns,
+            cateringCostings = cateringCostings,
+            exportCostings = exportCostings,
+            settings = settings,
+            overview = FinancialEngine.computeCombinedOverview(accounts, assets, liabilities, transactions),
+            projectSummaries = FinancialEngine.computeProjectSummaries(projects, transactions),
+            prioritizedDebts = FinancialEngine.prioritizeDebts(liabilities)
+        )
+    }
+
+    suspend fun updateTransactionSafely(updated: TransactionRecord): Result<TransactionRecord> {
+        return try {
+            val uid = requireUserId()
+            require(updated.id.isNotBlank()) { "معرّف المعاملة غير صالح" }
+            require(updated.amountMinor > 0L) { "المبلغ يجب أن يكون أكبر من الصفر" }
+            require(updated.accountId.isNotBlank()) { "يرجى تحديد الحساب أو الخزينة" }
+            val now = nowTimestamp()
+
+            val persisted = roomDb.withTransaction {
+                val existingTx = financialDao.getRecord(uid, CollectionNames.TRANSACTIONS, updated.id)
+                    ?.let { runCatching { LocalJsonCodec.decodeTransaction(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+                    ?: throw IllegalStateException("لم يتم العثور على المعاملة المطلوبة في قاعدة البيانات.")
+
+                val oldType = TransactionType.safeValueOf(existingTx.txType)
+                val oldIsTransfer = oldType == TransactionType.INTERNAL_TRANSFER ||
+                    oldType == TransactionType.OWNER_CONTRIBUTION ||
+                    oldType == TransactionType.OWNER_WITHDRAWAL
+
+                if (existingTx.status != TransactionStatus.VOIDED.name && existingTx.status != TransactionStatus.PENDING.name) {
+                    val oldSource = financialDao.getRecord(uid, CollectionNames.ACCOUNTS, existingTx.accountId)
+                        ?.let { LocalJsonCodec.decodeAccount(CryptoBox.decrypt(it.encryptedPayload)) }
+                    if (oldSource != null) {
+                        val reverseDelta = when (oldType) {
+                            TransactionType.INCOME,
+                            TransactionType.COLLECTION,
+                            TransactionType.CUSTOMER_PAYMENT,
+                            TransactionType.CASH_DEPOSIT,
+                            TransactionType.LOAN_RECEIVED,
+                            TransactionType.REFUND -> -existingTx.amountMinor
+                            TransactionType.EXPENSE,
+                            TransactionType.SUPPLIER_PAYMENT,
+                            TransactionType.CASH_WITHDRAWAL,
+                            TransactionType.INTERNAL_TRANSFER,
+                            TransactionType.OWNER_CONTRIBUTION,
+                            TransactionType.OWNER_WITHDRAWAL,
+                            TransactionType.LOAN_REPAYMENT -> existingTx.amountMinor
+                            TransactionType.ADJUSTMENT -> -existingTx.amountMinor
+                        }
+                        upsertOfflineInTx(
+                            uid, CollectionNames.ACCOUNTS, oldSource.id,
+                            LocalJsonCodec.encodeAccount(oldSource.copy(currentBalanceMinor = oldSource.currentBalanceMinor + reverseDelta, updatedAt = now))
+                        )
+                    }
+                    if (oldIsTransfer && !existingTx.targetAccountId.isNullOrBlank()) {
+                        val oldTarget = financialDao.getRecord(uid, CollectionNames.ACCOUNTS, existingTx.targetAccountId)
+                            ?.let { LocalJsonCodec.decodeAccount(CryptoBox.decrypt(it.encryptedPayload)) }
+                        if (oldTarget != null) {
+                            upsertOfflineInTx(
+                                uid, CollectionNames.ACCOUNTS, oldTarget.id,
+                                LocalJsonCodec.encodeAccount(oldTarget.copy(currentBalanceMinor = oldTarget.currentBalanceMinor - existingTx.amountMinor, updatedAt = now))
+                            )
+                        }
+                    }
+                }
+
+                val newType = TransactionType.safeValueOf(updated.txType)
+                val newIsTransfer = newType == TransactionType.INTERNAL_TRANSFER ||
+                    newType == TransactionType.OWNER_CONTRIBUTION ||
+                    newType == TransactionType.OWNER_WITHDRAWAL
+                val clean = updated.copy(
+                    userId = uid,
+                    txNumber = existingTx.txNumber,
+                    egpEquivalentMinor = MoneyMath.convertToEgpMinor(updated.amountMinor, updated.exchangeRateScaled),
+                    category = updated.category.trim().take(100),
+                    description = updated.description.trim().take(300),
+                    updatedAt = now
+                )
+
+                if (clean.status != TransactionStatus.VOIDED.name && clean.status != TransactionStatus.PENDING.name) {
+                    val newSource = financialDao.getRecord(uid, CollectionNames.ACCOUNTS, clean.accountId)
+                        ?.let { LocalJsonCodec.decodeAccount(CryptoBox.decrypt(it.encryptedPayload)) }
+                    if (newSource != null) {
+                        val applyDelta = when (newType) {
+                            TransactionType.INCOME,
+                            TransactionType.COLLECTION,
+                            TransactionType.CUSTOMER_PAYMENT,
+                            TransactionType.CASH_DEPOSIT,
+                            TransactionType.LOAN_RECEIVED,
+                            TransactionType.REFUND -> clean.amountMinor
+                            TransactionType.EXPENSE,
+                            TransactionType.SUPPLIER_PAYMENT,
+                            TransactionType.CASH_WITHDRAWAL,
+                            TransactionType.INTERNAL_TRANSFER,
+                            TransactionType.OWNER_CONTRIBUTION,
+                            TransactionType.OWNER_WITHDRAWAL,
+                            TransactionType.LOAN_REPAYMENT -> -clean.amountMinor
+                            TransactionType.ADJUSTMENT -> clean.amountMinor
+                        }
+                        upsertOfflineInTx(
+                            uid, CollectionNames.ACCOUNTS, newSource.id,
+                            LocalJsonCodec.encodeAccount(newSource.copy(currentBalanceMinor = newSource.currentBalanceMinor + applyDelta, updatedAt = now))
+                        )
+                    }
+                    if (newIsTransfer && !clean.targetAccountId.isNullOrBlank()) {
+                        val newTarget = financialDao.getRecord(uid, CollectionNames.ACCOUNTS, clean.targetAccountId)
+                            ?.let { LocalJsonCodec.decodeAccount(CryptoBox.decrypt(it.encryptedPayload)) }
+                        if (newTarget != null) {
+                            upsertOfflineInTx(
+                                uid, CollectionNames.ACCOUNTS, newTarget.id,
+                                LocalJsonCodec.encodeAccount(newTarget.copy(currentBalanceMinor = newTarget.currentBalanceMinor + clean.amountMinor, updatedAt = now))
+                            )
+                        }
+                    }
+                }
+
+                upsertOfflineInTx(uid, CollectionNames.TRANSACTIONS, clean.id, LocalJsonCodec.encodeTransaction(clean))
+                appendAuditInTx(
+                    uid = uid,
+                    action = AuditAction.UPDATE,
+                    entityType = "Transaction",
+                    entityId = clean.id,
+                    summary = "تعديل معاملة ${clean.txNumber}: من (${MoneyMath.formatMoney(existingTx.amountMinor, existingTx.currency)} / ${existingTx.description}) إلى (${MoneyMath.formatMoney(clean.amountMinor, clean.currency)} / ${clean.description})"
+                )
+                clean
+            }
+            triggerBackgroundSync(uid)
+            Result.success(persisted)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

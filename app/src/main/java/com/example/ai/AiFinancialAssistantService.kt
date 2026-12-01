@@ -2,11 +2,15 @@ package com.example.ai
 
 import android.util.Log
 import com.example.core.MoneyMath
+import com.example.data.model.ContactRecord
+import com.example.data.model.ContactType
 import com.example.data.model.FinancialAccount
 import com.example.data.model.InventoryItem
-import com.example.data.model.LiabilityRecord
-import com.example.data.model.ProjectRecord
 import com.example.data.model.RecipeRecord
+import com.example.data.model.TransactionRecord
+import com.example.data.model.TransactionStatus
+import com.example.data.model.TransactionType
+import com.example.data.repository.LiveFinancialSnapshot
 import com.example.domain.CombinedFinancialOverview
 import com.example.domain.DebtPriorityItem
 import com.example.domain.FinancialEngine
@@ -42,13 +46,13 @@ class AiFinancialAssistantService {
             systemInstruction = content {
                 text(
                     """
-                    أنت "المساعد المالي الذكي" للمالك والمدير التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
+                    أنت "المساعد المالي التنفيذي الذكي" للمالك والمدير التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
                     قواعد صارمة:
                     1. التزم دائماً باللغة العربية الواضحة والاحترافية، مع دعم المصطلحات المصرية عند الحاجة.
-                    2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق. إذا كانت السجلات فارغة أو ينقصها بيان (مثل غياب حسابات أو مشاريع أو فواتير)، صرّح بذلك بوضوح واذكر المعلومة الناقصة.
+                    2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق (المقروءة مباشرة من قاعدة البيانات). إذا كانت السجلات فارغة أو ينقصها بيان، صرّح بذلك بوضوح واذكر المعلومة الناقصة.
                     3. لا تخترع أبداً أي أرصدة أو معاملات أو أسعار صرف أو أرقام غير موجودة في البيانات.
                     4. اشرح طريقة احتساب الأرقام، وميّز بوضوح بين (الحقائق المسجلة) و(التقديرات والتوصيات).
-                    5. لا تنفذ أي تحويل بنكي أو تعديل أو حذف تلقائياً.
+                    5. لا تدّعِ أبداً تنفيذ أي عملية حفظ أو تعديل أو حذف أو تحويل من تلقاء نفسك؛ التنفيذ يتم حصراً عبر محرك الأوامر بعد تأكيد المالك.
                     """.trimIndent()
                 )
             }
@@ -94,16 +98,29 @@ class AiFinancialAssistantService {
         )
     }
 
+    fun buildLiveFinancialContext(snapshot: LiveFinancialSnapshot): String = buildLiveFinancialContext(
+        overview = snapshot.overview,
+        accounts = snapshot.accounts,
+        prioritizedDebts = snapshot.prioritizedDebts,
+        projectSummaries = snapshot.projectSummaries,
+        inventoryItems = snapshot.inventoryItems,
+        recipes = snapshot.recipes,
+        transactions = snapshot.transactions,
+        contacts = snapshot.contacts
+    )
+
     fun buildLiveFinancialContext(
         overview: CombinedFinancialOverview,
         accounts: List<FinancialAccount>,
         prioritizedDebts: List<DebtPriorityItem>,
         projectSummaries: List<ProjectFinancialSummary>,
         inventoryItems: List<InventoryItem>,
-        recipes: List<RecipeRecord>
+        recipes: List<RecipeRecord>,
+        transactions: List<TransactionRecord> = emptyList(),
+        contacts: List<ContactRecord> = emptyList()
     ): String {
         val sb = StringBuilder()
-        sb.appendLine("=== ملخص الوضع المالي الفعلي المسجل ===")
+        sb.appendLine("=== ملخص الوضع المالي الفعلي المسجل من قاعدة البيانات ===")
         sb.appendLine("السيولة النقدية المتاحة الإجمالية: ${MoneyMath.formatMoney(overview.totalCashAvailableMinor)}")
         sb.appendLine("- السيولة الشخصية: ${MoneyMath.formatMoney(overview.personal.cashAvailableMinor)} | أصول شخصية: ${MoneyMath.formatMoney(overview.personal.totalAssetsMinor)} | التزامات شخصية: ${MoneyMath.formatMoney(overview.personal.totalLiabilitiesMinor)} | صافي المركز الشخصي: ${MoneyMath.formatMoney(overview.personal.netWorthMinor)}")
         sb.appendLine("- سيولة الشركة: ${MoneyMath.formatMoney(overview.company.cashAvailableMinor)} | أصول الشركة: ${MoneyMath.formatMoney(overview.company.totalAssetsMinor)} | التزامات الشركة: ${MoneyMath.formatMoney(overview.company.totalLiabilitiesMinor)} | صافي المركز للشركة: ${MoneyMath.formatMoney(overview.company.netWorthMinor)}")
@@ -113,8 +130,23 @@ class AiFinancialAssistantService {
 
         sb.appendLine("\nالحسابات والخزائن (${accounts.size}):")
         if (accounts.isEmpty()) sb.appendLine("- لا توجد حسابات مسجلة حتى الآن.")
-        accounts.take(15).forEach {
+        accounts.take(20).forEach {
             sb.appendLine("- ${it.name} [${it.scope} / ${it.accountType}]: ${MoneyMath.formatMoney(it.currentBalanceMinor, it.currency)}")
+        }
+
+        val activeTxs = transactions.filter { it.status != TransactionStatus.VOIDED.name }
+        sb.appendLine("\nأحدث المعاملات المسجلة (إجمالي ${activeTxs.size}):")
+        if (activeTxs.isEmpty()) sb.appendLine("- لا توجد معاملات مسجلة حتى الآن.")
+        activeTxs.take(20).forEach { tx ->
+            val label = TransactionType.safeValueOf(tx.txType).arabicLabel
+            sb.appendLine("- [${tx.txNumber}] ${MoneyMath.formatDate(tx.txDateMillis)} | $label | ${MoneyMath.formatMoney(tx.amountMinor, tx.currency)} | ${tx.accountName} | ${tx.description}")
+        }
+
+        sb.appendLine("\nالعملاء والموردون (${contacts.size}):")
+        if (contacts.isEmpty()) sb.appendLine("- لا توجد جهات عملاء أو موردين مسجلة.")
+        contacts.take(15).forEach { c ->
+            val typeAr = ContactType.safeValueOf(c.contactType).arabicLabel
+            sb.appendLine("- ${c.name} [$typeAr]: المتبقي ${MoneyMath.formatMoney(c.remainingBalanceMinor, c.currency)}")
         }
 
         sb.appendLine("\nالالتزامات والديون النشطة مرتبة بالأولوية (${prioritizedDebts.size}):")
