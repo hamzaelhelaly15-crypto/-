@@ -5,11 +5,14 @@ workflows:
     scripts:
       - name: Build debug APK
         script: |
+          base64 -d debug.keystore.base64 > debug.keystore
           if [ -f "./gradlew" ]; then
             chmod +x gradlew
-            ./gradlew assembleDebug --exclude-task validateSigningDebug
+            ./gradlew assembleDebug --no-daemon
           else
-            gradle assembleDebug --exclude-task validateSigningDebug
+            curl -sSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
+            unzip -q -o /tmp/gradle.zip -d /tmp
+            /tmp/gradle-9.3.1/bin/gradle assembleDebug --no-daemon
           fi
     artifacts:
       - app/build/outputs/**/*.apk
