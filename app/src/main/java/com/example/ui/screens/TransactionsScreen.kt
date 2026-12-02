@@ -56,12 +56,14 @@ import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.neonOutwardPop
+import com.example.ui.components.rememberSafeImeAction
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NeonTextPrimary
@@ -303,8 +305,11 @@ fun TransactionEditorDialog(
         txType == TransactionType.OWNER_CONTRIBUTION ||
         txType == TransactionType.OWNER_WITHDRAWAL
 
+    ClearImeOnDispose()
+    val safeDismiss = rememberSafeImeAction(onDismiss)
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = safeDismiss,
         title = { Text(if (initial == null) "تسجيل معاملة مالية" else "تعديل بيانات المعاملة") },
         text = {
             Column(
@@ -437,48 +442,49 @@ fun TransactionEditorDialog(
             }
         },
         confirmButton = {
+            val safeSave = rememberSafeImeAction {
+                val acc = selectedAccount
+                val amt = MoneyMath.parseToMinor(amountText)
+                val rate = if (currency == "EGP") MoneyMath.QTY_SCALE else (MoneyMath.parseToScaled(rateText) ?: MoneyMath.QTY_SCALE)
+                if (acc == null || amt == null || amt <= 0L || description.isBlank()) {
+                    error = "يرجى استكمال الحساب والمبلغ والوصف"
+                } else if (isTransfer && (targetAccount == null || targetAccount?.id == acc.id)) {
+                    error = "اختر حساباً مستلماً مختلفاً"
+                } else {
+                    onSave(
+                        TransactionRecord(
+                            id = initial?.id ?: "",
+                            txNumber = initial?.txNumber ?: "",
+                            txDateMillis = dateMillis,
+                            scope = scope.name,
+                            txType = txType.name,
+                            category = category.ifBlank { txType.arabicLabel },
+                            accountId = acc.id,
+                            accountName = acc.name,
+                            targetAccountId = if (isTransfer) targetAccount?.id else null,
+                            targetAccountName = if (isTransfer) targetAccount?.name else null,
+                            projectId = selectedProject?.id,
+                            projectName = selectedProject?.name,
+                            contactId = selectedContact?.id,
+                            contactName = selectedContact?.name,
+                            amountMinor = amt,
+                            currency = currency.ifBlank { "EGP" },
+                            exchangeRateScaled = rate,
+                            egpEquivalentMinor = MoneyMath.convertToEgpMinor(amt, rate),
+                            paymentMethod = paymentMethod.name,
+                            description = description.trim(),
+                            status = initial?.status ?: TransactionStatus.POSTED.name,
+                            notes = notes.ifBlank { null }
+                        )
+                    )
+                }
+            }
             Button(
                 enabled = accounts.isNotEmpty(),
-                onClick = {
-                    val acc = selectedAccount
-                    val amt = MoneyMath.parseToMinor(amountText)
-                    val rate = if (currency == "EGP") MoneyMath.QTY_SCALE else (MoneyMath.parseToScaled(rateText) ?: MoneyMath.QTY_SCALE)
-                    if (acc == null || amt == null || amt <= 0L || description.isBlank()) {
-                        error = "يرجى استكمال الحساب والمبلغ والوصف"
-                    } else if (isTransfer && (targetAccount == null || targetAccount?.id == acc.id)) {
-                        error = "اختر حساباً مستلماً مختلفاً"
-                    } else {
-                        onSave(
-                            TransactionRecord(
-                                id = initial?.id ?: "",
-                                txNumber = initial?.txNumber ?: "",
-                                txDateMillis = dateMillis,
-                                scope = scope.name,
-                                txType = txType.name,
-                                category = category.ifBlank { txType.arabicLabel },
-                                accountId = acc.id,
-                                accountName = acc.name,
-                                targetAccountId = if (isTransfer) targetAccount?.id else null,
-                                targetAccountName = if (isTransfer) targetAccount?.name else null,
-                                projectId = selectedProject?.id,
-                                projectName = selectedProject?.name,
-                                contactId = selectedContact?.id,
-                                contactName = selectedContact?.name,
-                                amountMinor = amt,
-                                currency = currency.ifBlank { "EGP" },
-                                exchangeRateScaled = rate,
-                                egpEquivalentMinor = MoneyMath.convertToEgpMinor(amt, rate),
-                                paymentMethod = paymentMethod.name,
-                                description = description.trim(),
-                                status = initial?.status ?: TransactionStatus.POSTED.name,
-                                notes = notes.ifBlank { null }
-                            )
-                        )
-                    }
-                },
+                onClick = safeSave,
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) { Text("حفظ القيد") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+        dismissButton = { TextButton(onClick = safeDismiss) { Text("إلغاء") } }
     )
 }

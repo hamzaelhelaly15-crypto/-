@@ -46,9 +46,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
@@ -626,6 +630,36 @@ fun EmptyFinanceState(
 }
 
 @Composable
+fun ClearImeOnDispose() {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    DisposableEffect(focusManager, keyboardController) {
+        onDispose {
+            runCatching {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberSafeImeAction(action: () -> Unit): () -> Unit {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val currentAction by rememberUpdatedState(action)
+    return remember(focusManager, keyboardController) {
+        {
+            runCatching {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
+            currentAction()
+        }
+    }
+}
+
+@Composable
 fun ConfirmSensitiveActionDialog(
     title: String,
     message: String,
@@ -633,8 +667,11 @@ fun ConfirmSensitiveActionDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    ClearImeOnDispose()
+    val safeConfirm = rememberSafeImeAction(onConfirm)
+    val safeDismiss = rememberSafeImeAction(onDismiss)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = safeDismiss,
         icon = {
             Icon(Icons.Default.Warning, contentDescription = null, tint = LossRed)
         },
@@ -642,7 +679,7 @@ fun ConfirmSensitiveActionDialog(
         text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             Button(
-                onClick = onConfirm,
+                onClick = safeConfirm,
                 colors = ButtonDefaults.buttonColors(containerColor = LossRed),
                 modifier = Modifier.testTag("confirm_sensitive_action")
             ) {
@@ -650,7 +687,7 @@ fun ConfirmSensitiveActionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = safeDismiss) {
                 Text("إلغاء")
             }
         }
@@ -667,6 +704,15 @@ fun <T> DropdownSelectorField(
     enabled: Boolean = true
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val openMenu = {
+        runCatching {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+        expanded = true
+    }
     Box(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = selectedText,
@@ -679,13 +725,13 @@ fun <T> DropdownSelectorField(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .let { if (enabled) it.clickable { expanded = true } else it }
+                .let { if (enabled) it.clickable { openMenu() } else it }
         )
         if (enabled) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clickable { expanded = true }
+                    .clickable { openMenu() }
             )
         }
         DropdownMenu(
@@ -714,8 +760,9 @@ fun DatePickerField(
     modifier: Modifier = Modifier
 ) {
     var showPicker by remember { mutableStateOf(false) }
+    val safeOpen = rememberSafeImeAction { showPicker = true }
     OutlinedButton(
-        onClick = { showPicker = true },
+        onClick = safeOpen,
         modifier = modifier.fillMaxWidth().minimumInteractiveComponentSize(),
         shape = RoundedCornerShape(12.dp)
     ) {

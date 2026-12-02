@@ -81,6 +81,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -210,12 +212,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val rootFocusManager = LocalFocusManager.current
+                val rootKeyboardController = LocalSoftwareKeyboardController.current
+
                 if (activeSession == null) {
                     AuthScreen(
                         ownerAuthManager = ownerAuthManager,
                         isOnline = isOnline,
                         initialOutcome = gateOutcome,
                         onAuthenticated = { session ->
+                            runCatching {
+                                rootFocusManager.clearFocus(force = true)
+                                rootKeyboardController?.hide()
+                            }
                             gateOutcome = null
                             activeSession = session
                         }
@@ -228,6 +237,10 @@ class MainActivity : ComponentActivity() {
                             connectivityObserver = connectivityObserver,
                             ownerAuthManager = ownerAuthManager,
                             onSignedOut = {
+                                runCatching {
+                                    rootFocusManager.clearFocus(force = true)
+                                    rootKeyboardController?.hide()
+                                }
                                 activeSession = null
                                 gateOutcome = null
                             }
@@ -278,8 +291,18 @@ private fun AuthenticatedFinanceApp(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: AppRoutes.DASHBOARD
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun clearImeFocus() {
+        runCatching {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
 
     fun navigateTop(route: String) {
+        clearImeFocus()
         navController.navigate(route) {
             popUpTo(AppRoutes.DASHBOARD) { saveState = true }
             launchSingleTop = true
@@ -376,7 +399,10 @@ private fun AuthenticatedFinanceApp(
                             navigationIcon = {
                                 if (!isTopLevel) {
                                     Surface(
-                                        onClick = { navController.popBackStack() },
+                                        onClick = {
+                                            clearImeFocus()
+                                            navController.popBackStack()
+                                        },
                                         shape = RoundedCornerShape(12.dp),
                                         color = Color.White.copy(alpha = 0.08f),
                                         border = BorderStroke(1.dp, NeonOutline),
@@ -403,7 +429,10 @@ private fun AuthenticatedFinanceApp(
                                     modifier = Modifier.padding(end = 6.dp)
                                 )
                                 Surface(
-                                    onClick = { navController.navigate(AppRoutes.AI_ASSISTANT) { launchSingleTop = true } },
+                                    onClick = {
+                                        clearImeFocus()
+                                        navController.navigate(AppRoutes.AI_ASSISTANT) { launchSingleTop = true }
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     color = ElectricBlue.copy(alpha = 0.16f),
                                     border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
@@ -423,7 +452,10 @@ private fun AuthenticatedFinanceApp(
                                     }
                                 }
                                 Surface(
-                                    onClick = { navController.navigate(AppRoutes.ALERTS) { launchSingleTop = true } },
+                                    onClick = {
+                                        clearImeFocus()
+                                        navController.navigate(AppRoutes.ALERTS) { launchSingleTop = true }
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     color = RoyalPurple.copy(alpha = 0.18f),
                                     border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.65f)),

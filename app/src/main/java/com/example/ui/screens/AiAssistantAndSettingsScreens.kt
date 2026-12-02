@@ -20,12 +20,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -87,6 +92,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -113,7 +120,9 @@ import com.example.domain.AlertSeverity
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.mutableFloatStateOf
 import com.example.ui.components.ConfirmSensitiveActionDialog
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.DropdownSelectorField
+import com.example.ui.components.rememberSafeImeAction
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonIconBadge
@@ -362,8 +371,14 @@ fun AiAssistantScreen(
         }
     }
 
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    ClearImeOnDispose()
+
     fun launchGoogleVoicePopup() {
         runCatching {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             googleVoicePopupLauncher.launch(buildArabicSpeechIntent())
         }.onFailure {
             micNotice = "نافذة جوجل الصوتية غير مدعومة على هذا النظام."
@@ -371,6 +386,10 @@ fun AiAssistantScreen(
     }
 
     fun startArabicListening() {
+        runCatching {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         val recognizer = speechRecognizer
         if (recognizer == null) {
             launchGoogleVoicePopup()
@@ -443,7 +462,11 @@ fun AiAssistantScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
+    ) {
         // Executive Command Header
         NeonGlassCard(
             modifier = Modifier
@@ -997,6 +1020,10 @@ fun AiAssistantScreen(
                         if (sendEnabled) {
                             val trimmed = input.trim()
                             if (trimmed.isNotEmpty()) {
+                                runCatching {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                }
                                 input = ""
                                 viewModel.executeAssistantPrompt(trimmed, speakReply = autoSpeakReplies)
                             }
@@ -1132,8 +1159,11 @@ private fun VoiceTxConfirmationDialog(
         )
     }
 
+    ClearImeOnDispose()
+    val safeDismiss = rememberSafeImeAction(onDismiss)
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = safeDismiss,
         title = { Text("تأكيد المعاملة المستخرجة قبل الحفظ") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1169,8 +1199,11 @@ private fun VoiceTxConfirmationDialog(
             }
         },
         confirmButton = {
+            val safeConfirm = rememberSafeImeAction {
+                selectedAccount?.let { acc -> onConfirm(acc, selectedProject) }
+            }
             Button(
-                onClick = { selectedAccount?.let { acc -> onConfirm(acc, selectedProject) } },
+                onClick = safeConfirm,
                 enabled = selectedAccount != null && parsed.amountMinor > 0L,
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
@@ -1178,7 +1211,7 @@ private fun VoiceTxConfirmationDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = safeDismiss) { Text("إلغاء") }
         }
     )
 }
@@ -1650,13 +1683,17 @@ fun SettingsAndBackupScreen(
     }
 
     if (showChangePasswordDialog) {
+        ClearImeOnDispose()
         var newPwd by remember { mutableStateOf("") }
         var confirmPwd by remember { mutableStateOf("") }
         var pwdError by remember { mutableStateOf<String?>(null) }
         var isUpdating by remember { mutableStateOf(false) }
+        val safeClosePwdDialog = rememberSafeImeAction {
+            if (!isUpdating) showChangePasswordDialog = false
+        }
 
         AlertDialog(
-            onDismissRequest = { if (!isUpdating) showChangePasswordDialog = false },
+            onDismissRequest = safeClosePwdDialog,
             title = { Text("تغيير كلمة مرور المالك") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1682,37 +1719,38 @@ fun SettingsAndBackupScreen(
                 }
             },
             confirmButton = {
+                val safeSavePwd = rememberSafeImeAction {
+                    if (newPwd != confirmPwd) {
+                        pwdError = "كلمتا المرور غير متطابقتين"
+                        return@rememberSafeImeAction
+                    }
+                    isUpdating = true
+                    pwdError = null
+                    scope.launch {
+                        when (val res = ownerAuthManager.updateOwnerPassword(newPwd)) {
+                            is OwnerAuthOutcome.Verified -> {
+                                isUpdating = false
+                                showChangePasswordDialog = false
+                                viewModel.postMessage("تم تحديث كلمة مرور المالك بنجاح")
+                            }
+                            is OwnerAuthOutcome.Failure -> {
+                                isUpdating = false
+                                pwdError = res.message
+                            }
+                            else -> isUpdating = false
+                        }
+                    }
+                }
                 Button(
                     enabled = !isUpdating,
-                    onClick = {
-                        if (newPwd != confirmPwd) {
-                            pwdError = "كلمتا المرور غير متطابقتين"
-                            return@Button
-                        }
-                        isUpdating = true
-                        pwdError = null
-                        scope.launch {
-                            when (val res = ownerAuthManager.updateOwnerPassword(newPwd)) {
-                                is OwnerAuthOutcome.Verified -> {
-                                    isUpdating = false
-                                    showChangePasswordDialog = false
-                                    viewModel.postMessage("تم تحديث كلمة مرور المالك بنجاح")
-                                }
-                                is OwnerAuthOutcome.Failure -> {
-                                    isUpdating = false
-                                    pwdError = res.message
-                                }
-                                else -> isUpdating = false
-                            }
-                        }
-                    },
+                    onClick = safeSavePwd,
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                 ) {
                     Text(if (isUpdating) "جاري الحفظ..." else "حفظ")
                 }
             },
             dismissButton = {
-                TextButton(enabled = !isUpdating, onClick = { showChangePasswordDialog = false }) {
+                TextButton(enabled = !isUpdating, onClick = safeClosePwdDialog) {
                     Text("إلغاء")
                 }
             }

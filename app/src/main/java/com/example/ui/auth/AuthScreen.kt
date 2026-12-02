@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -50,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -61,6 +64,7 @@ import androidx.credentials.CredentialManager
 import com.example.data.auth.OwnerAuthManager
 import com.example.data.auth.OwnerAuthOutcome
 import com.example.data.auth.OwnerSession
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.CrispCompanyLogo
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonScreenBackground
@@ -85,8 +89,12 @@ fun AuthScreen(
     onAuthenticated: (OwnerSession) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
+
+    ClearImeOnDispose()
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember {
@@ -98,9 +106,17 @@ fun AuthScreen(
     var password by remember { mutableStateOf("Mmm@341984") }
     var showPassword by remember { mutableStateOf(false) }
 
+    fun clearKeyboard() {
+        runCatching {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
+
     fun handleOutcome(outcome: OwnerAuthOutcome) {
         when (outcome) {
             is OwnerAuthOutcome.Verified -> {
+                clearKeyboard()
                 errorMessage = null
                 onAuthenticated(outcome.session)
             }
@@ -112,11 +128,15 @@ fun AuthScreen(
                 scope.launch {
                     val forced = ownerAuthManager.loginAsInstantOwner(email)
                     if (forced is OwnerAuthOutcome.Verified) {
+                        clearKeyboard()
                         onAuthenticated(forced.session)
                     }
                 }
             }
-            is OwnerAuthOutcome.NeedsPasswordChange -> onAuthenticated(outcome.session)
+            is OwnerAuthOutcome.NeedsPasswordChange -> {
+                clearKeyboard()
+                onAuthenticated(outcome.session)
+            }
         }
     }
 
@@ -124,6 +144,7 @@ fun AuthScreen(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
+            .imePadding()
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -217,6 +238,7 @@ fun AuthScreen(
                         // 1-Click Instant Owner Login (Guaranteed, zero friction)
                         Button(
                             onClick = {
+                                clearKeyboard()
                                 errorMessage = null
                                 infoMessage = null
                                 isLoading = true
@@ -291,6 +313,7 @@ fun AuthScreen(
 
                     Button(
                         onClick = {
+                            clearKeyboard()
                             errorMessage = null
                             infoMessage = null
                             isLoading = true
@@ -328,6 +351,7 @@ fun AuthScreen(
 
                         OutlinedButton(
                             onClick = {
+                                clearKeyboard()
                                 errorMessage = null
                                 infoMessage = null
                                 isLoading = true

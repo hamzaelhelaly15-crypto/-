@@ -66,6 +66,7 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentSchedule
 import com.example.data.model.RiskLevel
 import com.example.domain.DebtPriorityItem
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
@@ -503,6 +504,7 @@ fun RecordDebtPaymentDialog(
     val parsedAmount = MoneyMath.parseToMinor(amountText) ?: 0L
     val cashAfter = (selectedAccount?.currentBalanceMinor ?: 0L) - parsedAmount
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("سداد التزام: ${liability.title}") },
@@ -593,6 +595,7 @@ fun AssetEditorDialog(
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("إضافة أصل للجرد المالي") },
@@ -682,6 +685,7 @@ fun LiabilityEditorDialog(
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("تسجيل دين / التزام مالي") },
@@ -795,6 +799,7 @@ fun GuidedInitialInventoryDialog(
     var showAssetForm by remember { mutableStateOf(false) }
     var showLiabilityForm by remember { mutableStateOf(false) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("معالج الجرد المالي الأولي (الخطوة $step من 3)") },

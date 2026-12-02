@@ -58,6 +58,7 @@ import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
 import com.example.domain.FinancialEngine
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
@@ -521,6 +522,7 @@ fun AccountEditorDialog(
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "إضافة حساب / خزينة" else "تعديل بيانات الحساب") },
@@ -635,6 +637,7 @@ fun InterAccountTransferDialog(
         TransactionType.OWNER_WITHDRAWAL
     )
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("تحويل بين الحسابات / تمويل وسحب المالك") },
@@ -733,6 +736,7 @@ private fun AccountStatementDialog(
     transactions: List<TransactionRecord>,
     onDismiss: () -> Unit
 ) {
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("كشف حساب: ${account.name}") },

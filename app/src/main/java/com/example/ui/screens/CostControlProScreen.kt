@@ -73,6 +73,7 @@ import com.example.data.model.StockMovement
 import com.example.data.model.StockMovementType
 import com.example.domain.CateringWhatIfParams
 import com.example.domain.FinancialEngine
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
@@ -823,6 +824,7 @@ private fun InventoryItemDialog(
     var unitCostText by remember { mutableStateOf("0") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("إضافة صنف مخزون") },
@@ -894,6 +896,7 @@ private fun StockMovementDialog(
     var reason by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("حركة مخزون: ${item.name}") },
@@ -995,6 +998,7 @@ private fun RecipeEditorDialog(
     var ingUnitCostText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("إنشاء وصفة وحساب تكلفتها") },
@@ -1113,6 +1117,7 @@ private fun ProductionRunDialog(
     var reason by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("تسجيل تشغيل إنتاج") },
@@ -1191,6 +1196,7 @@ private fun CateringCostingDialog(
     var lagText by remember { mutableStateOf("30") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("دراسة تكلفة عقد إعاشة") },
@@ -1284,6 +1290,7 @@ private fun ExportCostingDialog(
     var priceTonForeignText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("دراسة تصدير حاصلات زراعية") },

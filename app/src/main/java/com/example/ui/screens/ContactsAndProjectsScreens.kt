@@ -54,6 +54,7 @@ import com.example.data.model.ProjectRecord
 import com.example.data.model.ProjectStatus
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionType
+import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
@@ -363,6 +364,7 @@ private fun ContactEditorDialog(
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("إضافة عميل / مورد / جهة") },
@@ -428,6 +430,7 @@ private fun ContactStatementDialog(
     transactions: List<TransactionRecord>,
     onDismiss: () -> Unit
 ) {
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("كشف حساب: ${contact.name}") },
@@ -487,6 +490,7 @@ private fun ProjectEditorDialog(
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("إضافة مشروع / عقد جديد") },
