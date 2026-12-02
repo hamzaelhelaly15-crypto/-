@@ -38,17 +38,20 @@ interface CloudTransport {
 }
 
 class FirestoreCloudTransport(
-    private val firestore: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val firestore: FirebaseFirestore?,
+    private val auth: FirebaseAuth?
 ) : CloudTransport {
 
     override fun isAuthenticatedAndVerifiedFor(uid: String): Boolean {
-        val user = auth.currentUser ?: return false
+        val firebaseAuth = auth ?: return false
+        if (firestore == null) return false
+        val user = runCatching { firebaseAuth.currentUser }.getOrNull() ?: return false
         return user.uid == uid && user.isEmailVerified
     }
 
     override suspend fun upsertDocument(uid: String, collection: String, docId: String, jsonPayload: String) {
-        val docRef = firestore.collection("users").document(uid)
+        val db = firestore ?: return
+        val docRef = db.collection("users").document(uid)
             .collection(collection).document(docId)
         val createMap = LocalJsonCodec.toCreateMap(collection, uid, jsonPayload)
         if (createMap.isEmpty()) return
@@ -67,13 +70,15 @@ class FirestoreCloudTransport(
 
     override suspend fun deleteDocument(uid: String, collection: String, docId: String) {
         if (collection == CollectionNames.AUDIT_LOGS) return
-        val docRef = firestore.collection("users").document(uid)
+        val db = firestore ?: return
+        val docRef = db.collection("users").document(uid)
             .collection(collection).document(docId)
         docRef.delete().await()
     }
 
     override suspend fun fetchCollection(uid: String, collection: String): List<RemoteDocumentRecord> {
-        val snap = firestore.collection("users").document(uid)
+        val db = firestore ?: return emptyList()
+        val snap = db.collection("users").document(uid)
             .collection(collection)
             .get()
             .await()

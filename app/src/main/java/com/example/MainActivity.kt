@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        configureAppCheck(this, intent)
+        runCatching { configureAppCheck(this, intent) }
 
         setContent {
             NationalLogisticsTheme(darkTheme = false) {
@@ -188,16 +188,22 @@ class MainActivity : ComponentActivity() {
                 val isOnline by connectivityObserver.isOnline.collectAsStateWithLifecycle()
 
                 DisposableEffect(connectivityObserver) {
-                    onDispose { connectivityObserver.unregister() }
+                    onDispose { runCatching { connectivityObserver.unregister() } }
                 }
 
-                var activeSession by remember { mutableStateOf(ownerAuthManager.loadCachedSession()) }
+                var activeSession by remember {
+                    mutableStateOf(runCatching { ownerAuthManager.loadCachedSession() }.getOrNull())
+                }
                 var gateOutcome by remember { mutableStateOf<OwnerAuthOutcome?>(null) }
 
                 LaunchedEffect(Unit) {
                     if (isOnline) {
-                        val verifiedOutcome = withContext(Dispatchers.IO) {
-                            ownerAuthManager.resolveInitialSession(isOnline = true)
+                        val verifiedOutcome = try {
+                            withContext(Dispatchers.IO) {
+                                ownerAuthManager.resolveInitialSession(isOnline = true)
+                            }
+                        } catch (_: Throwable) {
+                            null
                         }
                         when (verifiedOutcome) {
                             is OwnerAuthOutcome.RejectedNotOwner -> {

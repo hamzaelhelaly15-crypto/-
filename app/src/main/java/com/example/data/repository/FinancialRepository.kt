@@ -7,6 +7,7 @@ import com.example.R
 import com.example.core.MeasurementUnit
 import com.example.core.MoneyMath
 import com.example.core.UnitConverter
+import com.example.core.isFirebaseInitialized
 import com.example.data.auth.EncryptedSessionStore
 import com.example.data.local.AppDatabase
 import com.example.data.local.CollectionNames
@@ -94,18 +95,33 @@ class FinancialRepository(
     ) : this(
         roomDb = AppDatabase.getInstance(context.applicationContext),
         cloudTransport = FirestoreCloudTransport(
-            firestore = FirebaseFirestore.getInstance(
-                context.applicationContext.getString(R.string.firestore_database_id)
-            ),
-            auth = Firebase.auth
+            firestore = runCatching {
+                val appCtx = context.applicationContext
+                if (!isFirebaseInitialized(appCtx)) null
+                else {
+                    val dbId = appCtx.getString(R.string.firestore_database_id)
+                    if (dbId.isBlank()) FirebaseFirestore.getInstance() else FirebaseFirestore.getInstance(dbId)
+                }
+            }.getOrNull(),
+            auth = runCatching {
+                if (isFirebaseInitialized(context.applicationContext)) Firebase.auth else null
+            }.getOrNull()
         ),
         networkProvider = networkProvider ?: ConnectivityObserver(context.applicationContext),
         uidProvider = {
-            Firebase.auth.currentUser?.uid ?: EncryptedSessionStore(context.applicationContext).loadSession()?.uid
+            runCatching {
+                if (isFirebaseInitialized(context.applicationContext)) Firebase.auth.currentUser?.uid else null
+            }.getOrNull() ?: runCatching {
+                EncryptedSessionStore(context.applicationContext).loadSession()?.uid
+            }.getOrNull()
         },
         emailProvider = {
-            Firebase.auth.currentUser?.email
-                ?: EncryptedSessionStore(context.applicationContext).loadSession()?.email
+            runCatching {
+                if (isFirebaseInitialized(context.applicationContext)) Firebase.auth.currentUser?.email else null
+            }.getOrNull()
+                ?: runCatching {
+                    EncryptedSessionStore(context.applicationContext).loadSession()?.email
+                }.getOrNull()
                 ?: "owner"
         }
     )

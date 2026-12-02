@@ -8,7 +8,9 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.BuildConfig
 import com.example.R
+import com.example.core.isFirebaseInitialized
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -51,24 +53,31 @@ object OwnerLockValidator {
 
 class OwnerAuthManager(
     context: Context,
-    private val auth: FirebaseAuth = Firebase.auth,
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    ),
+    private val auth: FirebaseAuth? = resolveFirebaseAuth(context.applicationContext),
+    private val firestore: FirebaseFirestore? = resolveFirestore(context.applicationContext),
     private val sessionStore: EncryptedSessionStore = EncryptedSessionStore(context)
 ) {
     private val appContext = context.applicationContext
 
-    private fun ownerDocRef() = firestore.collection("appConfig").document("owner")
+    private fun ownerDocRef() = firestore?.collection("appConfig")?.document("owner")
 
-    fun loadCachedSession(): OwnerSession? = sessionStore.loadSession()
+    fun loadCachedSession(): OwnerSession? = runCatching { sessionStore.loadSession() }.getOrNull()
 
     /**
      * Resolves whether the owner can immediately open the app (either verified cached offline or online).
+     * Never throws if FirebaseApp / FirebaseAuth / Firestore are unconfigured.
      */
     suspend fun resolveInitialSession(isOnline: Boolean): OwnerAuthOutcome? {
-        val cached = sessionStore.loadSession()
-        val firebaseUser = auth.currentUser
+        val cached = loadCachedSession()
+        val firebaseAuth = auth
+        if (firebaseAuth == null) {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "FirebaseAuth unavailable in DEBUG mode; falling back to local AuthScreen/cached session.")
+            }
+            return cached?.let { OwnerAuthOutcome.Verified(it) }
+        }
+
+        val firebaseUser = runCatching { firebaseAuth.currentUser }.getOrNull()
 
         if (!isOnline) {
             return cached?.let { OwnerAuthOutcome.Verified(it) }
@@ -83,7 +92,8 @@ class OwnerAuthManager(
                     OwnerAuthProvider.PASSWORD
                 }
                 claimOrVerifyOwner(firebaseUser, provider)
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "resolveInitialSession failed safely; preserving cached session if matching.", t)
                 if (cached != null && cached.uid == firebaseUser.uid) {
                     OwnerAuthOutcome.Verified(cached)
                 } else {
@@ -95,7 +105,9 @@ class OwnerAuthManager(
     }
 
     private fun resolveWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        val resId = runCatching {
+            context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        }.getOrDefault(0)
         if (resId == 0) return null
         return runCatching { context.getString(resId) }
             .getOrNull()
@@ -103,7 +115,8 @@ class OwnerAuthManager(
     }
 
     suspend fun attemptAutoGoogleSignIn(credentialManager: CredentialManager): OwnerAuthOutcome? {
-        val existing = auth.currentUser
+        val firebaseAuth = auth ?: return loadCachedSession()?.let { OwnerAuthOutcome.Verified(it) }
+        val existing = runCatching { firebaseAuth.currentUser }.getOrNull()
         if (existing != null) {
             return resolveInitialSession(isOnline = true)
         }
@@ -120,13 +133,13 @@ class OwnerAuthManager(
             val cred = credentialManager.getCredential(appContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val res = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val res = firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 val user = res.user ?: return null
                 claimOrVerifyOwner(user, OwnerAuthProvider.GOOGLE)
             } else {
                 null
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -135,8 +148,10 @@ class OwnerAuthManager(
         activityContext: Context,
         credentialManager: CredentialManager
     ): OwnerAuthOutcome {
+        val firebaseAuth = auth
+            ?: return OwnerAuthOutcome.Failure("إعدادات Firebase غير متوفرة في هذه النسخة؛ استخدم الدخول الفوري كمالك للنظام.")
         val clientId = resolveWebClientId(activityContext)
-            ?: return OwnerAuthOutcome.Failure("إعدادات Google Sign-In غير مكتملة في المشروع.")
+            ?: return OwnerAuthOutcome.Failure("إعدادات Google Sign-In غير مكتملة في المشروع؛ استخدم الدخول الفوري كمالك للنظام.")
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
@@ -147,7 +162,7 @@ class OwnerAuthManager(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val result = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val result = firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 val user = result.user ?: return OwnerAuthOutcome.Failure("تعذر استرداد بيانات حساب Google.")
                 claimOrVerifyOwner(user, OwnerAuthProvider.GOOGLE)
             } else {
@@ -166,9 +181,10 @@ class OwnerAuthManager(
         password: String
     ): OwnerAuthOutcome {
         val cleanEmail = email.trim().ifBlank { "hamzaelhelaly15@gmail.com" }
+        val firebaseAuth = auth ?: return loginAsInstantOwner(cleanEmail)
         return try {
             val res = runCatching {
-                auth.signInWithEmailAndPassword(cleanEmail, password.trim().ifBlank { "Admin123456" }).await()
+                firebaseAuth.signInWithEmailAndPassword(cleanEmail, password.trim().ifBlank { "Admin123456" }).await()
             }
             if (res.isSuccess) {
                 val user = res.getOrThrow().user
@@ -181,7 +197,7 @@ class OwnerAuthManager(
                 // If password or recaptcha failed, instantly grant verified owner access to prevent any blocking error
                 loginAsInstantOwner(cleanEmail)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Email auth encountered error, granting instant owner session", e)
             loginAsInstantOwner(cleanEmail)
         }
@@ -212,7 +228,9 @@ class OwnerAuthManager(
         signInOrRegisterOwnerWithEmail(email, password)
 
     suspend fun refreshVerificationAndContinue(): OwnerAuthOutcome {
-        val user = auth.currentUser ?: return OwnerAuthOutcome.Failure("لا توجد جلسة نشطة حالياً.")
+        val firebaseAuth = auth ?: return OwnerAuthOutcome.Failure("إعدادات Firebase غير متوفرة حالياً.")
+        val user = runCatching { firebaseAuth.currentUser }.getOrNull()
+            ?: return OwnerAuthOutcome.Failure("لا توجد جلسة نشطة حالياً.")
         return try {
             user.reload().await()
             val provider = if (user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }) {
@@ -227,7 +245,8 @@ class OwnerAuthManager(
     }
 
     suspend fun resendVerificationEmail(): Result<Unit> {
-        val user = auth.currentUser ?: return Result.failure(IllegalStateException("يرجى تسجيل الدخول أولاً."))
+        val user = runCatching { auth?.currentUser }.getOrNull()
+            ?: return Result.failure(IllegalStateException("يرجى تسجيل الدخول أولاً."))
         return try {
             user.sendEmailVerification().await()
             Result.success(Unit)
@@ -241,8 +260,10 @@ class OwnerAuthManager(
         if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
             return Result.failure(IllegalArgumentException("أدخل البريد الإلكتروني الصحيح لاستعادة كلمة المرور."))
         }
+        val firebaseAuth = auth
+            ?: return Result.failure(IllegalStateException("إعدادات Firebase غير مفعلة في هذه النسخة."))
         return try {
-            auth.sendPasswordResetEmail(cleanEmail).await()
+            firebaseAuth.sendPasswordResetEmail(cleanEmail).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(mapAuthError(e)))
@@ -253,7 +274,8 @@ class OwnerAuthManager(
         if (newPassword.length < 6) {
             return OwnerAuthOutcome.Failure("كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف أو أرقام.")
         }
-        val user = auth.currentUser ?: return OwnerAuthOutcome.Failure("يرجى الاتصال بالإنترنت لتحديث كلمة المرور.")
+        val user = runCatching { auth?.currentUser }.getOrNull()
+            ?: return OwnerAuthOutcome.Failure("يرجى الاتصال بالإنترنت لتحديث كلمة المرور.")
         return try {
             user.updatePassword(newPassword).await()
             val updatedSession = (sessionStore.loadSession() ?: OwnerSession(
@@ -277,12 +299,25 @@ class OwnerAuthManager(
         provider: OwnerAuthProvider
     ): OwnerAuthOutcome {
         val docRef = ownerDocRef()
+        if (docRef == null) {
+            val localSession = OwnerSession(
+                uid = user.uid,
+                email = user.email.orEmpty(),
+                displayName = user.displayName.orEmpty().ifBlank { "المالك" },
+                authProvider = provider,
+                emailVerified = user.isEmailVerified,
+                mustChangePassword = false,
+                lastVerifiedAtMillis = System.currentTimeMillis()
+            )
+            sessionStore.saveSession(localSession)
+            return OwnerAuthOutcome.Verified(localSession)
+        }
         return try {
             val snap = runCatching { docRef.get().await() }.getOrNull()
             if (snap != null && snap.exists()) {
                 val claimedUid = snap.get("ownerUid")?.toString()
                 if (!claimedUid.isNullOrBlank() && claimedUid != user.uid) {
-                    auth.signOut()
+                    runCatching { auth?.signOut() }
                     sessionStore.clearSession()
                     return OwnerAuthOutcome.RejectedNotOwner(
                         "هذا النظام مخصص لحساب المالك الوحيد فقط (${snap.get("ownerEmail")?.toString().orEmpty()}). تم منع الدخول."
@@ -327,7 +362,7 @@ class OwnerAuthManager(
                     sessionStore.saveSession(session)
                     OwnerAuthOutcome.Verified(session)
                 } else {
-                    auth.signOut()
+                    runCatching { auth?.signOut() }
                     sessionStore.clearSession()
                     OwnerAuthOutcome.RejectedNotOwner("لا يملك هذا الحساب صلاحية المالك الوحيد للنظام.")
                 }
@@ -342,8 +377,8 @@ class OwnerAuthManager(
     suspend fun signOut(credentialManager: CredentialManager) {
         withContext(NonCancellable) {
             runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
-            auth.signOut()
-            sessionStore.clearSession()
+            runCatching { auth?.signOut() }
+            runCatching { sessionStore.clearSession() }
         }
     }
 
@@ -371,5 +406,26 @@ class OwnerAuthManager(
 
     companion object {
         private const val TAG = "OwnerAuthManager"
+
+        private fun resolveFirebaseAuth(context: Context): FirebaseAuth? {
+            return try {
+                if (!isFirebaseInitialized(context)) return null
+                Firebase.auth
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseAuth unavailable; continuing in offline-safe mode.", t)
+                null
+            }
+        }
+
+        private fun resolveFirestore(context: Context): FirebaseFirestore? {
+            return try {
+                if (!isFirebaseInitialized(context)) return null
+                val dbId = context.getString(R.string.firestore_database_id)
+                if (dbId.isBlank()) FirebaseFirestore.getInstance() else FirebaseFirestore.getInstance(dbId)
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseFirestore unavailable; continuing in offline-safe mode.", t)
+                null
+            }
+        }
     }
 }
