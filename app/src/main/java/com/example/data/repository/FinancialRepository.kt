@@ -499,41 +499,65 @@ class FinancialRepository(
         return try {
             val uid = requireUserId()
             require(liability.title.isNotBlank() && liability.creditorName.isNotBlank()) { "بيانات الالتزام والدائن مطلوبة" }
+            val orig = liability.originalAmountMinor
+            val paid = liability.paidAmountMinor.coerceAtLeast(0L)
+            require(orig > 0L) { "المبلغ الأصلي للالتزام يجب أن يكون أكبر من الصفر" }
+            require(paid <= orig) { "المبلغ المدفوع لا يمكن أن يتجاوز المبلغ الأصلي" }
+
             val isNew = liability.id.isBlank()
             val docId = if (isNew) newId() else liability.id
-            val now = nowTimestamp()
-            val existing = if (!isNew) {
-                financialDao.getRecord(uid, CollectionNames.LIABILITIES, docId)
-                    ?.let { runCatching { LocalJsonCodec.decodeLiability(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
-            } else null
+            val nowMillis = System.currentTimeMillis()
+            val now = Timestamp(nowMillis / 1000L, ((nowMillis % 1000L) * 1_000_000L).toInt())
 
-            val orig = liability.originalAmountMinor.coerceAtLeast(0L)
-            val paid = liability.paidAmountMinor.coerceAtLeast(0L)
             val remaining = (orig - paid).coerceAtLeast(0L)
             val computedStatus = when {
                 remaining == 0L && orig > 0L -> LiabilityStatus.SETTLED.name
-                liability.dueDateMillis > 0L && liability.dueDateMillis < System.currentTimeMillis() && remaining > 0L ->
+                liability.dueDateMillis > 0L && liability.dueDateMillis < nowMillis && remaining > 0L ->
                     LiabilityStatus.OVERDUE.name
                 paid > 0L && remaining > 0L -> LiabilityStatus.PARTIAL.name
-                else -> liability.status
+                else -> LiabilityStatus.ACTIVE.name
             }
-            val clean = liability.copy(
-                id = docId,
-                userId = uid,
-                title = liability.title.trim().take(150),
-                creditorName = liability.creditorName.trim().take(150),
-                originalAmountMinor = orig,
-                paidAmountMinor = paid,
-                remainingAmountMinor = remaining,
-                penaltyRateBps = liability.penaltyRateBps.coerceAtLeast(0L),
-                status = computedStatus,
-                attachmentRef = liability.attachmentRef?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
-                notes = liability.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000),
-                createdAt = existing?.createdAt ?: liability.createdAt ?: now,
-                updatedAt = now
-            )
 
             roomDb.withTransaction {
+                val existingRow = if (!isNew) financialDao.getRecord(uid, CollectionNames.LIABILITIES, docId) else null
+                val existing = existingRow
+                    ?.let { runCatching { LocalJsonCodec.decodeLiability(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+
+                if (isNew) {
+                    val localLiabilities = financialDao.getAllInCollection(uid, CollectionNames.LIABILITIES)
+                    val normTitle = liability.title.trim().lowercase()
+                    val normCreditor = liability.creditorName.trim().lowercase()
+                    val duplicate = localLiabilities.any { row ->
+                        val prev = runCatching { LocalJsonCodec.decodeLiability(CryptoBox.decrypt(row.encryptedPayload)) }.getOrNull()
+                        prev != null &&
+                            prev.id != docId &&
+                            prev.title.trim().lowercase() == normTitle &&
+                            prev.creditorName.trim().lowercase() == normCreditor &&
+                            prev.scope == liability.scope &&
+                            prev.originalAmountMinor == orig &&
+                            kotlin.math.abs(nowMillis - row.createdAtMillis) < 60_000L
+                    }
+                    if (duplicate) {
+                        throw IllegalStateException("تم رصد التزام مالي مكرر بنفس البيان والدائن والمبلغ والتوقيت. تم منع التكرار.")
+                    }
+                }
+
+                val clean = liability.copy(
+                    id = docId,
+                    userId = uid,
+                    title = liability.title.trim().take(150),
+                    creditorName = liability.creditorName.trim().take(150),
+                    originalAmountMinor = orig,
+                    paidAmountMinor = paid,
+                    remainingAmountMinor = remaining,
+                    penaltyRateBps = liability.penaltyRateBps.coerceAtLeast(0L),
+                    status = computedStatus,
+                    attachmentRef = liability.attachmentRef?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
+                    notes = liability.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000),
+                    createdAt = existing?.createdAt ?: liability.createdAt ?: now,
+                    updatedAt = now
+                )
+
                 upsertOfflineInTx(uid, CollectionNames.LIABILITIES, docId, LocalJsonCodec.encodeLiability(clean))
                 appendAuditInTx(
                     uid = uid,
@@ -541,10 +565,12 @@ class FinancialRepository(
                     entityType = "Liability",
                     entityId = docId,
                     summary = if (isNew) {
-                        "تسجيل التزام: ${clean.title} للدائن ${clean.creditorName} بقيمة ${MoneyMath.formatMoney(clean.originalAmountMinor, clean.currency)}"
+                        "تسجيل التزام: ${clean.title} للدائن ${clean.creditorName} بقيمة ${MoneyMath.formatMoney(clean.originalAmountMinor, clean.currency)} (${clean.scope})"
                     } else {
-                        "تعديل التزام: ${clean.title}"
-                    }
+                        "تعديل التزام: ${clean.title} (الأصلي: ${MoneyMath.formatMoney(clean.originalAmountMinor, clean.currency)}، المتبقي: ${MoneyMath.formatMoney(clean.remainingAmountMinor, clean.currency)})"
+                    },
+                    beforeSnapshot = existing?.let { "${it.title} | ${it.creditorName} | ${it.originalAmountMinor}" },
+                    afterSnapshot = "${clean.title} | ${clean.creditorName} | ${clean.originalAmountMinor}"
                 )
             }
             triggerBackgroundSync(uid)
@@ -570,7 +596,6 @@ class FinancialRepository(
         return try {
             val uid = requireUserId()
             require(paymentMinor > 0L) { "مبلغ السداد يجب أن يكون أكبر من الصفر" }
-            require(paymentMinor <= liability.remainingAmountMinor) { "مبلغ السداد يتجاوز الرصيد المتبقي" }
             val txId = newId()
             val txNumber = "TX-${System.currentTimeMillis() % 1_000_000}-${UUID.randomUUID().toString().take(4).uppercase()}"
             val now = nowTimestamp()
@@ -579,6 +604,7 @@ class FinancialRepository(
                 val liveLiab = financialDao.getRecord(uid, CollectionNames.LIABILITIES, liability.id)
                     ?.let { LocalJsonCodec.decodeLiability(CryptoBox.decrypt(it.encryptedPayload)) }
                     ?: liability
+                require(paymentMinor <= liveLiab.remainingAmountMinor) { "مبلغ السداد يتجاوز الرصيد المتبقي" }
                 val liveAcc = financialDao.getRecord(uid, CollectionNames.ACCOUNTS, account.id)
                     ?.let { LocalJsonCodec.decodeAccount(CryptoBox.decrypt(it.encryptedPayload)) }
                     ?: account
@@ -762,27 +788,6 @@ class FinancialRepository(
             val egpEq = MoneyMath.convertToEgpMinor(tx.amountMinor, tx.exchangeRateScaled)
             val now = nowTimestamp()
 
-            val localRows = financialDao.getAllInCollection(uid, CollectionNames.TRANSACTIONS).mapNotNull {
-                runCatching { LocalJsonCodec.decodeTransaction(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull()
-            }
-            val allExisting = (existingTransactions + localRows).distinctBy { it.id }
-
-            val duplicate = allExisting.any { old ->
-                old.id != docId &&
-                    old.status != TransactionStatus.VOIDED.name &&
-                    ((tx.txNumber.isNotBlank() && old.txNumber == tx.txNumber) ||
-                        (old.accountId == tx.accountId &&
-                            old.txType == tx.txType &&
-                            old.amountMinor == tx.amountMinor &&
-                            old.description.trim() == tx.description.trim() &&
-                            kotlin.math.abs(old.txDateMillis - tx.txDateMillis) < 60_000L))
-            }
-            if (duplicate) {
-                return Result.failure(
-                    IllegalStateException("تم رصد معاملة مكررة بنفس الرقم أو البيانات والتوقيت. تم منع التكرار لحماية دقة الحسابات.")
-                )
-            }
-
             val prepared = tx.copy(
                 id = docId,
                 userId = uid,
@@ -797,6 +802,25 @@ class FinancialRepository(
             )
 
             roomDb.withTransaction {
+                val localRows = financialDao.getAllInCollection(uid, CollectionNames.TRANSACTIONS).mapNotNull {
+                    runCatching { LocalJsonCodec.decodeTransaction(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull()
+                }
+                val allExisting = (existingTransactions + localRows).distinctBy { it.id }
+
+                val duplicate = allExisting.any { old ->
+                    old.id != docId &&
+                        old.status != TransactionStatus.VOIDED.name &&
+                        ((tx.txNumber.isNotBlank() && old.txNumber == tx.txNumber) ||
+                            (old.accountId == tx.accountId &&
+                                old.txType == tx.txType &&
+                                old.amountMinor == tx.amountMinor &&
+                                old.description.trim() == tx.description.trim() &&
+                                kotlin.math.abs(old.txDateMillis - tx.txDateMillis) < 60_000L))
+                }
+                if (duplicate) {
+                    throw IllegalStateException("تم رصد معاملة مكررة بنفس الرقم أو البيانات والتوقيت. تم منع التكرار لحماية دقة الحسابات.")
+                }
+
                 if (isNew) {
                     val txToStore = prepared.copy(createdAt = prepared.createdAt ?: now)
                     if (txToStore.status != TransactionStatus.VOIDED.name && txToStore.status != TransactionStatus.PENDING.name) {

@@ -4,8 +4,13 @@ import com.example.core.MoneyMath
 import com.example.data.model.ContactType
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialScope
+import com.example.data.model.LiabilityCategory
+import com.example.data.model.LiabilityRecord
+import com.example.data.model.LiabilityStatus
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentSchedule
 import com.example.data.model.ProjectRecord
+import com.example.data.model.RiskLevel
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
@@ -15,6 +20,7 @@ import com.example.data.repository.LiveFinancialSnapshot
 import com.example.domain.FinancialEngine
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -84,6 +90,63 @@ sealed interface PendingAssistantAction {
                 "تنبيه محاسبي: سيتم حذف القيد وعكس أثره على رصيد الحساب فور التأكيد."
             )
     }
+
+    data class CreateLiability(
+        override val actionId: String = UUID.randomUUID().toString(),
+        val title: String,
+        val creditorName: String,
+        val category: LiabilityCategory,
+        val scope: FinancialScope,
+        val originalAmountMinor: Long,
+        val currency: String = "EGP",
+        val dueDateMillis: Long = System.currentTimeMillis() + 7L * 86_400_000L,
+        val paymentSchedule: PaymentSchedule = PaymentSchedule.ONE_TIME,
+        val riskLevel: RiskLevel = RiskLevel.MEDIUM,
+        val notes: String? = null,
+        val scopeExplicit: Boolean = false,
+        val needsMissingDetails: Boolean = false
+    ) : PendingAssistantAction {
+        val isReadyToPersist: Boolean
+            get() = originalAmountMinor > 0L && title.isNotBlank() && creditorName.isNotBlank() && !needsMissingDetails
+
+        override val summaryTitle: String
+            get() = if (needsMissingDetails) {
+                "استكمال بيانات الالتزام المالي"
+            } else {
+                "تأكيد تسجيل التزام مالي (${category.arabicLabel})"
+            }
+
+        override val summaryLines: List<String>
+            get() = listOf(
+                "نوع العملية: تسجيل التزام مالي جديد (${category.arabicLabel})",
+                "القيمة: ${MoneyMath.formatMoney(originalAmountMinor, currency)}",
+                "النطاق: ${scope.arabicLabel}" + if (scopeExplicit) "" else " (افتراضي — يمكن تغييره)",
+                "البيان: ${title.ifBlank { "مطلوب تحديده" }}",
+                "الدائن / المستفيد: ${creditorName.ifBlank { "مطلوب تحديده" }}",
+                "تاريخ الاستحقاق: ${MoneyMath.formatDate(dueDateMillis)}",
+                "الأثر المحاسبي: يُضاف لالتزامات ${if (scope == FinancialScope.PERSONAL) "المالك الشخصية" else "الشركة"} دون المساس بأرصدة النقدية حتى السداد."
+            )
+    }
+
+    data class PayLiability(
+        override val actionId: String = UUID.randomUUID().toString(),
+        val liability: LiabilityRecord,
+        val account: FinancialAccount,
+        val paymentMinor: Long,
+        val paymentMethod: PaymentMethod = PaymentMethod.CASH
+    ) : PendingAssistantAction {
+        override val summaryTitle: String
+            get() = "تأكيد سداد التزام (${liability.title})"
+
+        override val summaryLines: List<String>
+            get() = listOf(
+                "الالتزام: ${liability.title} (${liability.creditorName})",
+                "المتبقي قبل السداد: ${MoneyMath.formatMoney(liability.remainingAmountMinor, liability.currency)}",
+                "مبلغ السداد: ${MoneyMath.formatMoney(paymentMinor, account.currency)}",
+                "المتبقي بعد السداد: ${MoneyMath.formatMoney((liability.remainingAmountMinor - paymentMinor).coerceAtLeast(0L), liability.currency)}",
+                "الدفع من: ${account.name} (الرصيد: ${MoneyMath.formatMoney(account.currentBalanceMinor, account.currency)})"
+            )
+    }
 }
 
 sealed interface AssistantExecutionOutcome {
@@ -105,12 +168,16 @@ sealed interface AssistantExecutionOutcome {
 enum class ParsedIntentKind {
     CONFIRM_PENDING,
     CANCEL_PENDING,
+    COMPLETE_PENDING_LIABILITY,
     QUERY_TREASURY_BALANCE,
     QUERY_INCOME_EXPENSE_TOTALS,
     QUERY_RECENT_TRANSACTIONS,
     QUERY_CONTACTS,
+    QUERY_LIABILITIES,
     GENERATE_PERIOD_REPORT,
     PREPARE_CREATE_TX,
+    PREPARE_CREATE_LIABILITY,
+    PREPARE_PAY_LIABILITY,
     PREPARE_EDIT_TX,
     PREPARE_DELETE_TX,
     ANALYTICAL_OR_OPEN,
@@ -123,6 +190,12 @@ data class ParsedAssistantCommand(
     val normalizedText: String,
     val txType: TransactionType? = null,
     val scope: TxScope? = null,
+    val liabilityScope: FinancialScope? = null,
+    val liabilityScopeExplicit: Boolean = false,
+    val liabilityCategory: LiabilityCategory = LiabilityCategory.COMPANY_DEBT,
+    val creditorName: String = "",
+    val liabilityTitle: String = "",
+    val currency: String = "EGP",
     val amountMinor: Long? = null,
     val recentLimit: Int = 5,
     val targetTxNumber: String? = null,
@@ -143,6 +216,7 @@ class AssistantCommandEngine(
     private val repository: FinancialRepository,
     private val aiService: AiFinancialAssistantService = AiFinancialAssistantService()
 ) {
+    private val executedActionIds = Collections.synchronizedSet(mutableSetOf<String>())
     suspend fun processPrompt(
         prompt: String,
         pendingAction: PendingAssistantAction?,
@@ -159,7 +233,7 @@ class AssistantCommandEngine(
             return AssistantExecutionOutcome.Reply("يرجى كتابة أو نطق الأمر المالي المطلوب تنفيذه.")
         }
 
-        val parsed = parseCommand(trimmed, hasPendingAction = pendingAction != null, nowMillis = nowMillis)
+        val parsed = parseCommand(trimmed, pendingAction = pendingAction, nowMillis = nowMillis)
 
         return when (parsed.kind) {
             ParsedIntentKind.CONFIRM_PENDING -> {
@@ -175,6 +249,15 @@ class AssistantCommandEngine(
                     AssistantExecutionOutcome.Reply("لا توجد عملية معلّقة لإلغائها.")
                 } else {
                     AssistantExecutionOutcome.Reply("تم إلغاء العملية المعلّقة (${pendingAction.summaryTitle}) ولم يتم تعديل قاعدة البيانات.")
+                }
+            }
+
+            ParsedIntentKind.COMPLETE_PENDING_LIABILITY -> {
+                val draft = pendingAction as? PendingAssistantAction.CreateLiability
+                if (draft == null) {
+                    AssistantExecutionOutcome.Reply("لا يوجد مسودة التزام مالي معلّقة حالياً.")
+                } else {
+                    completePendingLiability(draft, trimmed)
                 }
             }
 
@@ -198,6 +281,11 @@ class AssistantCommandEngine(
                 AssistantExecutionOutcome.Reply(formatContactsReport(snapshot, parsed.contactFilter))
             }
 
+            ParsedIntentKind.QUERY_LIABILITIES -> {
+                val snapshot = repository.loadLiveSnapshot()
+                AssistantExecutionOutcome.Reply(formatLiabilitiesReport(snapshot, parsed.liabilityScope))
+            }
+
             ParsedIntentKind.GENERATE_PERIOD_REPORT -> {
                 val snapshot = repository.loadLiveSnapshot()
                 AssistantExecutionOutcome.Reply(
@@ -215,6 +303,15 @@ class AssistantCommandEngine(
                 prepareCreateTransaction(parsed, snapshot)
             }
 
+            ParsedIntentKind.PREPARE_CREATE_LIABILITY -> {
+                prepareCreateLiability(parsed)
+            }
+
+            ParsedIntentKind.PREPARE_PAY_LIABILITY -> {
+                val snapshot = repository.loadLiveSnapshot()
+                preparePayLiability(parsed, snapshot)
+            }
+
             ParsedIntentKind.PREPARE_EDIT_TX -> {
                 val snapshot = repository.loadLiveSnapshot()
                 prepareEditTransaction(parsed, snapshot)
@@ -228,7 +325,7 @@ class AssistantCommandEngine(
             ParsedIntentKind.UNKNOWN_NEEDS_CLARIFICATION -> {
                 AssistantExecutionOutcome.Reply(
                     parsed.clarificationReason
-                        ?: "لم أفهم المطلوب بدقة. يمكنك أن تطلب مثلاً:\n• اعرض رصيد الخزينة\n• اعرض آخر 5 معاملات\n• اعرض إجمالي الإيرادات والمصروفات\n• سجّل مصروف 500 جنيه نقل بضاعة\n• استخرج تقريراً مالياً لهذا الشهر"
+                        ?: "لم أفهم المطلوب بدقة. يمكنك أن تطلب مثلاً:\n• اعرض رصيد الخزينة\n• اعرض الالتزامات القائمة\n• سجل لي التزام مالي بقيمة 2000 جنيه\n• سجّل مصروف 500 جنيه نقل بضاعة\n• استخرج تقريراً مالياً لهذا الشهر"
                 )
             }
 
@@ -236,7 +333,7 @@ class AssistantCommandEngine(
                 val snapshot = repository.loadLiveSnapshot()
                 if (!isOnline) {
                     AssistantExecutionOutcome.Reply(
-                        "التحليل الحواري الذكي يتطلب اتصالاً بالإنترنت.\nيمكنك استخدام الأوامر المباشرة دون إنترنت مثل: «اعرض رصيد الخزينة»، «اعرض آخر 5 معاملات»، «سجّل مصروف 100 جنيه...»، و«استخرج تقريراً مالياً لهذا الشهر»."
+                        "التحليل الحواري الذكي يتطلب اتصالاً بالإنترنت.\nيمكنك استخدام الأوامر المباشرة دون إنترنت مثل: «اعرض رصيد الخزينة»، «اعرض الالتزامات»، «سجل لي التزام مالي بقيمة 2000 جنيه»، «سجّل مصروف 100 جنيه...»، و«استخرج تقريراً مالياً لهذا الشهر»."
                     )
                 } else {
                     val context = aiService.buildLiveFinancialContext(snapshot)
@@ -254,6 +351,13 @@ class AssistantCommandEngine(
         if (authorizedUid == null || (expectedUid != null && authorizedUid != expectedUid)) {
             return AssistantExecutionOutcome.Unauthorized(
                 "غير مصرح: انتهت صلاحية جلسة المالك أو أن الحساب غير مخول لتنفيذ التعديل."
+            )
+        }
+
+        if (executedActionIds.contains(pending.actionId)) {
+            return AssistantExecutionOutcome.Reply(
+                text = "تم تنفيذ هذه العملية مسبقاً بالفعل — تم منع التكرار لحماية الدقة المحاسبية.",
+                actionSucceeded = false
             )
         }
 
@@ -287,6 +391,7 @@ class AssistantCommandEngine(
                         if (savedTx == null) {
                             AssistantExecutionOutcome.Error("تعذر التحقق من حفظ المعاملة في قاعدة البيانات المحلية.")
                         } else {
+                            executedActionIds.add(pending.actionId)
                             val balanceLine = updatedAcc?.let {
                                 "الرصيد المحدّث لحساب (${it.name}): ${MoneyMath.formatMoney(it.currentBalanceMinor, it.currency)}"
                             } ?: "تم تحديث أرصدة الحسابات في قاعدة البيانات."
@@ -309,10 +414,108 @@ class AssistantCommandEngine(
                 )
             }
 
+            is PendingAssistantAction.CreateLiability -> {
+                if (pending.needsMissingDetails || pending.title.isBlank() || pending.creditorName.isBlank()) {
+                    return AssistantExecutionOutcome.Reply(
+                        text = buildString {
+                            appendLine("لا يمكن الحفظ قبل استكمال البيانات الضرورية للالتزام:")
+                            appendLine("• القيمة المستخرجة: ${MoneyMath.formatMoney(pending.originalAmountMinor, pending.currency)}")
+                            appendLine("• يرجى تحديد: اسم الدائن/المستفيد، بيان الالتزام، والنطاق (الشركة أم شخصي).")
+                        }.trim(),
+                        pendingAction = pending
+                    )
+                }
+
+                val record = LiabilityRecord(
+                    title = pending.title.trim(),
+                    creditorName = pending.creditorName.trim(),
+                    category = pending.category.name,
+                    scope = pending.scope.name,
+                    originalAmountMinor = pending.originalAmountMinor,
+                    paidAmountMinor = 0L,
+                    remainingAmountMinor = pending.originalAmountMinor,
+                    currency = pending.currency,
+                    dueDateMillis = pending.dueDateMillis,
+                    paymentSchedule = pending.paymentSchedule.name,
+                    riskLevel = pending.riskLevel.name,
+                    negotiable = true,
+                    status = LiabilityStatus.ACTIVE.name,
+                    notes = pending.notes?.takeIf { it.isNotBlank() } ?: "أُنشئ ونُفّذ عبر المساعد المالي الذكي بعد تأكيد المالك"
+                )
+                val saveRes = repository.saveLiability(record)
+                saveRes.fold(
+                    onSuccess = { savedId ->
+                        val verifiedSnapshot = repository.loadLiveSnapshot()
+                        val savedLiability = verifiedSnapshot.liabilities.firstOrNull { it.id == savedId }
+                        if (savedLiability == null) {
+                            AssistantExecutionOutcome.Error("تعذر التحقق من حفظ الالتزام في قاعدة البيانات المحلية.")
+                        } else {
+                            executedActionIds.add(pending.actionId)
+                            val scopeTotal = if (savedLiability.scope == FinancialScope.PERSONAL.name) {
+                                verifiedSnapshot.overview.personal.totalLiabilitiesMinor
+                            } else {
+                                verifiedSnapshot.overview.company.totalLiabilitiesMinor
+                            }
+                            AssistantExecutionOutcome.Reply(
+                                text = buildString {
+                                    appendLine("تم تسجيل وحفظ الالتزام المالي فعلياً في قاعدة البيانات:")
+                                    appendLine("• البيان: ${savedLiability.title}")
+                                    appendLine("• الدائن: ${savedLiability.creditorName}")
+                                    appendLine("• النطاق: ${FinancialScope.safeValueOf(savedLiability.scope).arabicLabel}")
+                                    appendLine("• القيمة: ${MoneyMath.formatMoney(savedLiability.originalAmountMinor, savedLiability.currency)}")
+                                    appendLine("• إجمالي التزامات هذا النطاق الآن: ${MoneyMath.formatMoney(scopeTotal, savedLiability.currency)}")
+                                    appendLine("• الحالة: ${LiabilityStatus.safeValueOf(savedLiability.status).arabicLabel} (سيظهر فوراً في صفحة الالتزامات دون تغيير السيولة النقدية)")
+                                }.trim(),
+                                actionSucceeded = true
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        AssistantExecutionOutcome.Error(err.localizedMessage ?: "فشل حفظ الالتزام المالي في قاعدة البيانات.")
+                    }
+                )
+            }
+
+            is PendingAssistantAction.PayLiability -> {
+                val payRes = repository.recordLiabilityPayment(
+                    liability = pending.liability,
+                    account = pending.account,
+                    paymentMinor = pending.paymentMinor,
+                    paymentMethod = pending.paymentMethod.name,
+                    notes = "سداد التزام عبر المساعد المالي الذكي بعد تأكيد المالك"
+                )
+                payRes.fold(
+                    onSuccess = {
+                        executedActionIds.add(pending.actionId)
+                        val verified = repository.loadLiveSnapshot()
+                        val updatedLiab = verified.liabilities.firstOrNull { it.id == pending.liability.id }
+                        val updatedAcc = verified.accounts.firstOrNull { it.id == pending.account.id }
+                        AssistantExecutionOutcome.Reply(
+                            text = buildString {
+                                appendLine("تم تنفيذ سداد الالتزام وتحديث الأرصدة فعلياً:")
+                                appendLine("• الالتزام: ${pending.liability.title}")
+                                appendLine("• المبلغ المسدد: ${MoneyMath.formatMoney(pending.paymentMinor, pending.account.currency)}")
+                                updatedLiab?.let {
+                                    appendLine("• المتبقي على الالتزام: ${MoneyMath.formatMoney(it.remainingAmountMinor, it.currency)} (${LiabilityStatus.safeValueOf(it.status).arabicLabel})")
+                                }
+                                updatedAcc?.let {
+                                    appendLine("• الرصيد المحدّث لحساب (${it.name}): ${MoneyMath.formatMoney(it.currentBalanceMinor, it.currency)}")
+                                }
+                            }.trim(),
+                            actionSucceeded = true
+                        )
+                    },
+                    onFailure = { err ->
+                        AssistantExecutionOutcome.Error(err.localizedMessage ?: "فشل تسجيل سداد الالتزام في قاعدة البيانات.")
+                    }
+                )
+            }
+
             is PendingAssistantAction.EditTransaction -> {
                 val updateRes = repository.updateTransactionSafely(pending.updated)
                 updateRes.fold(
                     onSuccess = { persisted ->
+                        executedActionIds.add(pending.actionId)
                         val verifiedSnapshot = repository.loadLiveSnapshot()
                         val updatedAcc = verifiedSnapshot.accounts.firstOrNull { it.id == persisted.accountId }
                         AssistantExecutionOutcome.Reply(
@@ -338,6 +541,7 @@ class AssistantCommandEngine(
                 val deleteRes = repository.deleteTransactionAndReverseBalance(pending.target)
                 deleteRes.fold(
                     onSuccess = {
+                        executedActionIds.add(pending.actionId)
                         val verifiedSnapshot = repository.loadLiveSnapshot()
                         val updatedAcc = verifiedSnapshot.accounts.firstOrNull { it.id == pending.target.accountId }
                         AssistantExecutionOutcome.Reply(
@@ -357,6 +561,166 @@ class AssistantCommandEngine(
                 )
             }
         }
+    }
+
+    private fun prepareCreateLiability(parsed: ParsedAssistantCommand): AssistantExecutionOutcome {
+        val amountMinor = parsed.amountMinor
+        if (amountMinor == null || amountMinor <= 0L) {
+            return AssistantExecutionOutcome.Reply(
+                "لتسجيل التزام مالي جديد، يرجى تحديد المبلغ بالأرقام (مثال: «سجل لي التزام مالي بقيمة 2000 جنيه لمورد التوريدات - الشركة»)."
+            )
+        }
+
+        val scope = parsed.liabilityScope
+            ?: if (parsed.liabilityCategory == LiabilityCategory.PERSONAL_DEBT) FinancialScope.PERSONAL else FinancialScope.COMPANY
+        val category = if (scope == FinancialScope.PERSONAL && parsed.liabilityCategory == LiabilityCategory.COMPANY_DEBT) {
+            LiabilityCategory.PERSONAL_DEBT
+        } else {
+            parsed.liabilityCategory
+        }
+
+        val hasTitleAndCreditor = parsed.liabilityTitle.isNotBlank() && parsed.creditorName.isNotBlank()
+        val needsMissing = !hasTitleAndCreditor
+
+        val draft = PendingAssistantAction.CreateLiability(
+            title = parsed.liabilityTitle,
+            creditorName = parsed.creditorName,
+            category = category,
+            scope = scope,
+            originalAmountMinor = amountMinor,
+            currency = parsed.currency,
+            scopeExplicit = parsed.liabilityScopeExplicit,
+            needsMissingDetails = needsMissing
+        )
+
+        return if (needsMissing) {
+            AssistantExecutionOutcome.Reply(
+                text = buildString {
+                    appendLine("تم تحليل الأمر المالي:")
+                    appendLine("• نوع العملية: تسجيل التزام مالي (${category.arabicLabel})")
+                    appendLine("• المبلغ والعملة: ${MoneyMath.formatMoney(amountMinor, parsed.currency)}")
+                    appendLine()
+                    appendLine("يرجى تزويدي بالبيانات الضرورية الناقصة فقط لإعداد ملخص التأكيد:")
+                    appendLine("1. اسم الدائن / المستفيد وبيان الالتزام (مثال: مورد توريدات مدرسية)")
+                    appendLine("2. النطاق: حسابات الشركة أم حساب شخصي؟")
+                    append("(يمكنك إرسالها في رسالة واحدة مثل: «مورد توريدات - الشركة» أو استكمالها مباشرة في البطاقة أدناه)")
+                }.trim(),
+                pendingAction = draft
+            )
+        } else {
+            AssistantExecutionOutcome.Reply(
+                text = buildString {
+                    appendLine("ملخص الالتزام المالي قبل الحفظ — يرجى التأكيد للاعتماد:")
+                    draft.summaryLines.forEach { appendLine("• $it") }
+                }.trim(),
+                pendingAction = draft
+            )
+        }
+    }
+
+    private fun completePendingLiability(
+        draft: PendingAssistantAction.CreateLiability,
+        rawFollowUp: String
+    ): AssistantExecutionOutcome {
+        val normalizedNumbers = normalizeNumerals(rawFollowUp.trim())
+        val norm = normalizeArabic(normalizedNumbers)
+
+        val explicitScope = when {
+            norm.contains("شخصي") || norm.contains("لنفسي") || norm.contains("خاص") -> FinancialScope.PERSONAL
+            norm.contains("شرك") || norm.contains("عمل") || norm.contains("تجاري") -> FinancialScope.COMPANY
+            else -> null
+        }
+        val finalScope = explicitScope ?: draft.scope
+        val finalScopeExplicit = explicitScope != null || draft.scopeExplicit
+        val finalCategory = if (finalScope == FinancialScope.PERSONAL && draft.category == LiabilityCategory.COMPANY_DEBT) {
+            LiabilityCategory.PERSONAL_DEBT
+        } else if (finalScope == FinancialScope.COMPANY && draft.category == LiabilityCategory.PERSONAL_DEBT) {
+            LiabilityCategory.COMPANY_DEBT
+        } else {
+            inferLiabilityCategory(norm, finalScope)
+        }
+
+        val (extractedTitle, extractedCreditor) = extractLiabilityTitleAndCreditor(normalizedNumbers)
+        val newTitle = extractedTitle.ifBlank { draft.title }
+        val newCreditor = extractedCreditor.ifBlank { draft.creditorName }
+
+        val updated = draft.copy(
+            title = newTitle,
+            creditorName = newCreditor,
+            category = finalCategory,
+            scope = finalScope,
+            scopeExplicit = finalScopeExplicit,
+            needsMissingDetails = newTitle.isBlank() || newCreditor.isBlank()
+        )
+
+        return if (updated.needsMissingDetails) {
+            AssistantExecutionOutcome.Reply(
+                text = buildString {
+                    appendLine("تم تحديث النطاق إلى: ${finalScope.arabicLabel}.")
+                    appendLine("ما زال مطلوباً تحديد اسم الدائن / المستفيد وبيان الالتزام لإتمام التسجيل بقيمة ${MoneyMath.formatMoney(updated.originalAmountMinor, updated.currency)}.")
+                }.trim(),
+                pendingAction = updated
+            )
+        } else {
+            AssistantExecutionOutcome.Reply(
+                text = buildString {
+                    appendLine("ملخص الالتزام المالي جاهز — يرجى التأكيد قبل الحفظ الفعلي:")
+                    updated.summaryLines.forEach { appendLine("• $it") }
+                }.trim(),
+                pendingAction = updated
+            )
+        }
+    }
+
+    private fun preparePayLiability(
+        parsed: ParsedAssistantCommand,
+        snapshot: LiveFinancialSnapshot
+    ): AssistantExecutionOutcome {
+        val openLiabilities = snapshot.liabilities.filter {
+            it.status != LiabilityStatus.SETTLED.name && it.remainingAmountMinor > 0L
+        }
+        if (openLiabilities.isEmpty()) {
+            return AssistantExecutionOutcome.Reply("لا توجد التزامات قائمة غير مسددة في قاعدة البيانات حالياً.")
+        }
+        val activeAccounts = snapshot.accounts.filter { !it.archived }
+        if (activeAccounts.isEmpty()) {
+            return AssistantExecutionOutcome.Reply("لا توجد خزينة أو حساب بنكي متاح لتنفيذ السداد. أضف حساباً أولاً.")
+        }
+
+        val targetLiab = openLiabilities.firstOrNull { liab ->
+            parsed.creditorName.isNotBlank() && (
+                liab.creditorName.contains(parsed.creditorName, ignoreCase = true) ||
+                    liab.title.contains(parsed.creditorName, ignoreCase = true)
+                )
+        } ?: openLiabilities.first()
+
+        val payAmount = (parsed.amountMinor ?: targetLiab.remainingAmountMinor)
+            .coerceAtMost(targetLiab.remainingAmountMinor)
+        if (payAmount <= 0L) {
+            return AssistantExecutionOutcome.Reply("يرجى تحديد مبلغ سداد صحيح أكبر من الصفر.")
+        }
+
+        val account = activeAccounts.firstOrNull { acc ->
+            acc.scope == targetLiab.scope && (
+                parsed.accountHint == null || acc.name.contains(parsed.accountHint, ignoreCase = true)
+                )
+        } ?: activeAccounts.firstOrNull { acc ->
+            parsed.accountHint != null && acc.name.contains(parsed.accountHint, ignoreCase = true)
+        } ?: activeAccounts.first()
+
+        val pending = PendingAssistantAction.PayLiability(
+            liability = targetLiab,
+            account = account,
+            paymentMinor = payAmount,
+            paymentMethod = if (account.accountType == "BANK") PaymentMethod.BANK_TRANSFER else PaymentMethod.CASH
+        )
+        return AssistantExecutionOutcome.Reply(
+            text = buildString {
+                appendLine("تم تجهيز عملية سداد الالتزام — يرجى التأكيد قبل التنفيذ:")
+                pending.summaryLines.forEach { appendLine("• $it") }
+            }.trim(),
+            pendingAction = pending
+        )
     }
 
     private fun prepareCreateTransaction(
@@ -595,6 +959,38 @@ class AssistantCommandEngine(
         }.trim()
     }
 
+    private fun formatLiabilitiesReport(
+        snapshot: LiveFinancialSnapshot,
+        scopeFilter: FinancialScope?
+    ): String {
+        val list = if (scopeFilter != null) {
+            snapshot.liabilities.filter { it.scope == scopeFilter.name }
+        } else {
+            snapshot.liabilities
+        }
+        if (list.isEmpty()) {
+            return "لا توجد التزامات أو ديون مسجلة حالياً في قاعدة البيانات."
+        }
+        val companyRemaining = snapshot.liabilities
+            .filter { it.scope == FinancialScope.COMPANY.name && it.status != LiabilityStatus.SETTLED.name }
+            .sumOf { it.remainingAmountMinor }
+        val personalRemaining = snapshot.liabilities
+            .filter { it.scope == FinancialScope.PERSONAL.name && it.status != LiabilityStatus.SETTLED.name }
+            .sumOf { it.remainingAmountMinor }
+
+        return buildString {
+            appendLine("الالتزامات والديون المسجلة (${list.size}):")
+            list.take(20).forEachIndexed { idx, l ->
+                val scLabel = FinancialScope.safeValueOf(l.scope).arabicLabel
+                val stLabel = LiabilityStatus.safeValueOf(l.status).arabicLabel
+                appendLine("${idx + 1}. ${l.title} (${l.creditorName}) [$scLabel • $stLabel]")
+                appendLine("   الأصلي: ${MoneyMath.formatMoney(l.originalAmountMinor, l.currency)} | المتبقي: ${MoneyMath.formatMoney(l.remainingAmountMinor, l.currency)} | الاستحقاق: ${MoneyMath.formatDate(l.dueDateMillis)}")
+            }
+            appendLine("\n• إجمالي التزامات الشركة المتبقية: ${MoneyMath.formatMoney(companyRemaining)}")
+            appendLine("• إجمالي الالتزامات الشخصية المتبقية: ${MoneyMath.formatMoney(personalRemaining)}")
+        }.trim()
+    }
+
     private fun formatPeriodReport(
         snapshot: LiveFinancialSnapshot,
         startMillis: Long?,
@@ -664,18 +1060,37 @@ class AssistantCommandEngine(
 
     fun parseCommand(
         rawText: String,
-        hasPendingAction: Boolean = false,
+        pendingAction: PendingAssistantAction? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): ParsedAssistantCommand {
         val arabicNormalizedNumbers = normalizeNumerals(rawText.trim())
         val norm = normalizeArabic(arabicNormalizedNumbers)
 
-        if (hasPendingAction) {
+        if (pendingAction != null) {
             if (norm in CONFIRM_WORDS || norm.startsWith("اكد") || norm.startsWith("تاكيد") || norm.startsWith("نعم") || norm.startsWith("موافق") || norm.startsWith("نفذ")) {
+                if (pendingAction is PendingAssistantAction.CreateLiability && pendingAction.needsMissingDetails) {
+                    // Cannot confirm until required creditor/title are supplied
+                    return ParsedAssistantCommand(
+                        kind = ParsedIntentKind.COMPLETE_PENDING_LIABILITY,
+                        rawText = rawText,
+                        normalizedText = norm
+                    )
+                }
                 return ParsedAssistantCommand(ParsedIntentKind.CONFIRM_PENDING, rawText, norm)
             }
             if (norm in CANCEL_WORDS || norm.startsWith("الغ") || norm.startsWith("تراجع") || norm.startsWith("ارفض")) {
                 return ParsedAssistantCommand(ParsedIntentKind.CANCEL_PENDING, rawText, norm)
+            }
+            if (pendingAction is PendingAssistantAction.CreateLiability && pendingAction.needsMissingDetails) {
+                val isUnrelatedQuery = hasAnyWord(norm, QUERY_HINTS) &&
+                    (norm.contains("رصيد") || norm.contains("معاملات") || norm.contains("تقرير") || norm.contains("ايرادات"))
+                if (!isUnrelatedQuery) {
+                    return ParsedAssistantCommand(
+                        kind = ParsedIntentKind.COMPLETE_PENDING_LIABILITY,
+                        rawText = rawText,
+                        normalizedText = norm
+                    )
+                }
             }
         }
 
@@ -688,6 +1103,9 @@ class AssistantCommandEngine(
         val useLatestTx = norm.contains("اخر معامله") || norm.contains("اخر عمليه") || norm.contains("المعامله الاخيره") || norm.contains("العمليه الاخيره")
 
         val hasExplicitRecordVerb = CREATE_VERBS.any { hasWord(norm, it) }
+        val hasPayVerb = PAY_VERBS.any { hasWord(norm, it) }
+        val mentionsLiability = LIABILITY_KEYWORDS.any { matchesArabicKeywordToken(norm, it) }
+        val isQuery = !hasExplicitRecordVerb && !hasPayVerb && hasAnyWord(norm, QUERY_HINTS)
 
         // Delete Transaction
         if (DELETE_VERBS.any { hasWord(norm, it) } &&
@@ -717,6 +1135,62 @@ class AssistantCommandEngine(
                 useLatestTx = useLatestTx,
                 newDescription = newDesc
             )
+        }
+
+        // Liabilities: Query, Pay, or Create
+        if (mentionsLiability) {
+            val explicitScope = when {
+                norm.contains("شخصي") || norm.contains("شخصيه") || norm.contains("لنفسي") || norm.contains("خاص") -> FinancialScope.PERSONAL
+                norm.contains("شرك") || norm.contains("عمل") || norm.contains("مورد") -> FinancialScope.COMPANY
+                else -> null
+            }
+            val extractedAmt = extractAmountMinor(textWithoutTxNumber)
+
+            if (isQuery || (!hasExplicitRecordVerb && !hasPayVerb && extractedAmt == null)) {
+                return ParsedAssistantCommand(
+                    kind = ParsedIntentKind.QUERY_LIABILITIES,
+                    rawText = rawText,
+                    normalizedText = norm,
+                    liabilityScope = explicitScope
+                )
+            }
+
+            if (hasPayVerb && !norm.contains("جديد")) {
+                val accountHint = when {
+                    norm.contains("بنك") -> "بنك"
+                    norm.contains("محفظه") -> "محفظة"
+                    norm.contains("خزينه") || norm.contains("خزنه") -> "خزينة"
+                    else -> null
+                }
+                val (_, creditor) = extractLiabilityTitleAndCreditor(textWithoutTxNumber)
+                return ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_PAY_LIABILITY,
+                    rawText = rawText,
+                    normalizedText = norm,
+                    amountMinor = extractedAmt,
+                    creditorName = creditor,
+                    accountHint = accountHint
+                )
+            }
+
+            if (hasExplicitRecordVerb || extractedAmt != null) {
+                val resolvedScope = explicitScope ?: FinancialScope.COMPANY
+                val category = inferLiabilityCategory(norm, resolvedScope)
+                val currency = extractCurrency(norm)
+                val (liabTitle, creditor) = extractLiabilityTitleAndCreditor(textWithoutTxNumber)
+                return ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_CREATE_LIABILITY,
+                    rawText = rawText,
+                    normalizedText = norm,
+                    amountMinor = extractedAmt,
+                    currency = currency,
+                    liabilityScope = resolvedScope,
+                    liabilityScopeExplicit = explicitScope != null,
+                    liabilityCategory = category,
+                    liabilityTitle = liabTitle,
+                    creditorName = creditor
+                )
+            }
         }
 
         // Report extraction
@@ -770,8 +1244,8 @@ class AssistantCommandEngine(
         }
 
         // Revenue & Expense totals query
-        val isQuery = !hasExplicitRecordVerb && (hasAnyWord(norm, QUERY_HINTS) || !CREATE_VERBS.any { hasWord(norm, it) })
-        if (isQuery && (norm.contains("ايرادات") || norm.contains("مصروفات") || norm.contains("مصاريف") || norm.contains("ارباح") || norm.contains("صافي الربح"))) {
+        val isGeneralQuery = !hasExplicitRecordVerb && (hasAnyWord(norm, QUERY_HINTS) || !CREATE_VERBS.any { hasWord(norm, it) })
+        if (isGeneralQuery && (norm.contains("ايرادات") || norm.contains("مصروفات") || norm.contains("مصاريف") || norm.contains("ارباح") || norm.contains("صافي الربح"))) {
             return ParsedAssistantCommand(
                 kind = ParsedIntentKind.QUERY_INCOME_EXPENSE_TOTALS,
                 rawText = rawText,
@@ -780,7 +1254,7 @@ class AssistantCommandEngine(
         }
 
         // Treasury balance query
-        if (isQuery && (norm.contains("رصيد") || norm.contains("خزينه") || norm.contains("خزنه") || norm.contains("سيوله") || norm.contains("معايا كام") || norm.contains("فلوس"))) {
+        if (isGeneralQuery && (norm.contains("رصيد") || norm.contains("خزينه") || norm.contains("خزنه") || norm.contains("سيوله") || norm.contains("معايا كام") || norm.contains("فلوس"))) {
             return ParsedAssistantCommand(
                 kind = ParsedIntentKind.QUERY_TREASURY_BALANCE,
                 rawText = rawText,
@@ -853,6 +1327,66 @@ class AssistantCommandEngine(
             rawText = rawText,
             normalizedText = norm
         )
+    }
+
+    private fun extractCurrency(norm: String): String = when {
+        norm.contains("دولار") || norm.contains("usd") -> "USD"
+        norm.contains("ريال") || norm.contains("sar") -> "SAR"
+        norm.contains("يورو") || norm.contains("eur") -> "EUR"
+        else -> "EGP"
+    }
+
+    private fun inferLiabilityCategory(norm: String, scope: FinancialScope): LiabilityCategory = when {
+        norm.contains("شيك") -> LiabilityCategory.OUTSTANDING_CHECK
+        norm.contains("كمبياله") || norm.contains("ايصال امانه") -> LiabilityCategory.PROMISSORY_NOTE
+        norm.contains("قسط") || norm.contains("اقساط") -> LiabilityCategory.INSTALLMENT
+        norm.contains("قرض") || norm.contains("بنك") -> LiabilityCategory.BANK_LOAN
+        norm.contains("مورد") -> LiabilityCategory.SUPPLIER_BALANCE
+        norm.contains("ايجار") -> LiabilityCategory.RENT
+        norm.contains("راتب") || norm.contains("رواتب") -> LiabilityCategory.SALARIES
+        norm.contains("ضريب") -> LiabilityCategory.TAXES_GOV
+        scope == FinancialScope.PERSONAL -> LiabilityCategory.PERSONAL_DEBT
+        else -> LiabilityCategory.COMPANY_DEBT
+    }
+
+    private fun extractLiabilityTitleAndCreditor(text: String): Pair<String, String> {
+        // Explicit "لصالح <creditor>" / "للمورد <creditor>" / "لبنك <creditor>"
+        val creditorMarker = Regex("(?:لصالح|لـ|للمورد|لبنك|على|عند|تجاه)\\s+([^\\-،,]+)")
+        val markerMatch = creditorMarker.find(text)
+
+        val cleanedWhole = text
+            .replace(Regex("(?:سجل|سجّل|اضف|أضف|اكتب|دون|دوّن|لي|لنا|لدي|علي|علينا|الآن|الان|جديد|جديدة|التزام مالي|التزام|دين|قسط|شيك|كمبيالة|مالي|بقيمة|بقيمه|بمبلغ|مبلغ|قدرها|قدره|جنيهات|جنيه|جنيها|مصرى|مصري|دولار|ريال|يورو|على الشركة|الشركة|للشركة|شخصي|شخصية|حساب شخصي)"), " ")
+            .replace(AMOUNT_REGEX, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (markerMatch != null) {
+            val rawCred = markerMatch.groupValues[1]
+                .replace(Regex("(?:للشركة|الشركة|شخصي|شخصية|حساب شخصي)$"), "")
+                .trim()
+            val prefix = cleanedWhole
+                .replace(markerMatch.value, "")
+                .trim(' ', '-', '—', ':', '،', ',')
+            if (rawCred.isNotBlank()) {
+                val title = prefix.ifBlank { "التزام مالي - $rawCred" }
+                return title to rawCred
+            }
+        }
+
+        val parts = text.split(Regex("[-—،,]+"))
+            .map { seg ->
+                seg.replace(Regex("(?:سجل|سجّل|اضف|أضف|اكتب|دون|دوّن|لي|لنا|لدي|علي|علينا|الآن|الان|جديد|جديدة|التزام مالي|التزام|دين|قسط|شيك|كمبيالة|مالي|بقيمة|بقيمه|بمبلغ|مبلغ|قدرها|قدره|جنيهات|جنيه|جنيها|مصرى|مصري|دولار|ريال|يورو|للشركة|الشركة|حساب الشركة|شخصي|شخصية|حساب شخصي)"), " ")
+                    .replace(AMOUNT_REGEX, " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+            }
+            .filter { it.isNotBlank() && it.length >= 2 }
+
+        return when {
+            parts.size >= 2 -> parts[0] to parts[1]
+            parts.size == 1 -> "التزام مالي: ${parts[0]}" to parts[0]
+            else -> "" to ""
+        }
     }
 
     private fun extractAmountMinor(text: String): Long? {
@@ -992,6 +1526,21 @@ class AssistantCommandEngine(
     private fun hasAnyWord(norm: String, words: List<String>): Boolean =
         words.any { hasWord(norm, it) }
 
+    private fun matchesArabicKeywordToken(norm: String, keyword: String): Boolean {
+        if (keyword.contains(' ')) return norm.contains(keyword)
+        val tokens = norm.split(' ')
+        return tokens.any { token ->
+            token == keyword ||
+                token == "ال$keyword" ||
+                token == "و$keyword" ||
+                token == "وال$keyword" ||
+                token == "ب$keyword" ||
+                token == "بال$keyword" ||
+                token == "ل$keyword" ||
+                token == "لل$keyword"
+        }
+    }
+
     private fun normalizeArabic(input: String): String {
         return input
             .lowercase(Locale("ar"))
@@ -1014,11 +1563,13 @@ class AssistantCommandEngine(
         private val CONFIRM_WORDS = setOf("تاكيد", "نعم", "موافق", "اعتمد", "نفذ", "احفظ", "تمام", "ايوه")
         private val CANCEL_WORDS = setOf("الغاء", "لا", "تراجع", "ارفض", "الغي")
         private val QUERY_HINTS = listOf("اعرض", "عرض", "كم", "ما هو", "ما هي", "اجمالي", "مجموع", "وريني", "هات", "استعرض", "قائمه")
-        private val CREATE_VERBS = listOf("سجل", "اضف", "اكتب", "دون", "انشئ", "صرفت", "دفعت", "اشتريت", "سددت", "قبضت", "حصلت", "استلمت", "بعت")
+        private val CREATE_VERBS = listOf("سجل", "اضف", "اكتب", "دون", "انشئ", "صرفت", "دفعت", "اشتريت", "قبضت", "حصلت", "استلمت", "بعت")
+        private val PAY_VERBS = listOf("سدد", "سددت", "سداد", "ادفع", "دفعت")
         private val DELETE_VERBS = listOf("احذف", "حذف", "امسح", "مسح", "ازاله", "الغاء")
         private val EDIT_VERBS = listOf("عدل", "تعديل", "غير", "تغيير", "تحديث")
+        private val LIABILITY_KEYWORDS = listOf("التزام", "التزامات", "دين", "ديون", "ديوني", "قسط", "اقساط", "شيك", "شيكات", "كمبياله", "كمبيالات", "مديونيه", "قرض", "قروض")
         private val EXPENSE_KEYWORDS = listOf("مصروف", "مصاريف", "صرفت", "صرف", "دفعت", "اشتريت", "تكلفه", "سداد مورد")
         private val INCOME_KEYWORDS = listOf("ايراد", "ايرادات", "تحصيل", "قبضت", "حصلت", "استلمت", "مبيعات", "توريد", "دفعه وارده")
-        private val ANALYTICAL_HINTS = listOf("لماذا", "كيف", "حلل", "تحليل", "اقترح", "توصيه", "نصيحه", "ماذا لو", "قارن", "ديون", "اولويه", "هامش", "تكلفه الوجبه", "وصفه", "مخزون", "مشروع", "شركه مقابل", "الشخصي")
+        private val ANALYTICAL_HINTS = listOf("لماذا", "كيف", "حلل", "تحليل", "اقترح", "توصيه", "نصيحه", "ماذا لو", "قارن", "اولويه", "هامش", "تكلفه الوجبه", "وصفه", "مخزون", "مشروع", "شركه مقابل", "الشخصي")
     }
 }

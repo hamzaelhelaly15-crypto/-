@@ -19,7 +19,9 @@ import com.example.data.model.CateringCosting
 import com.example.data.model.ContactRecord
 import com.example.data.model.ExportCosting
 import com.example.data.model.FinancialAccount
+import com.example.data.model.FinancialScope
 import com.example.data.model.InventoryItem
+import com.example.data.model.LiabilityCategory
 import com.example.data.model.LiabilityRecord
 import com.example.data.model.ProductionRun
 import com.example.data.model.ProjectRecord
@@ -593,9 +595,38 @@ class FinanceViewModel(
         }
     }
 
-    fun confirmPendingAssistantAction(speakReply: Boolean = false) {
-        val pending = _pendingAssistantAction.value ?: return
+    fun updatePendingLiabilityDetails(
+        title: String,
+        creditorName: String,
+        scope: FinancialScope
+    ) {
+        val current = _pendingAssistantAction.value as? PendingAssistantAction.CreateLiability ?: return
+        val cleanTitle = title.trim()
+        val cleanCreditor = creditorName.trim()
+        val updatedCategory = if (scope == FinancialScope.PERSONAL && current.category == LiabilityCategory.COMPANY_DEBT) {
+            LiabilityCategory.PERSONAL_DEBT
+        } else if (scope == FinancialScope.COMPANY && current.category == LiabilityCategory.PERSONAL_DEBT) {
+            LiabilityCategory.COMPANY_DEBT
+        } else {
+            current.category
+        }
+        _pendingAssistantAction.value = current.copy(
+            title = cleanTitle,
+            creditorName = cleanCreditor,
+            scope = scope,
+            category = updatedCategory,
+            scopeExplicit = true,
+            needsMissingDetails = cleanTitle.isBlank() || cleanCreditor.isBlank()
+        )
+    }
+
+    fun confirmPendingAssistantAction(
+        speakReply: Boolean = false,
+        overridePending: PendingAssistantAction? = null
+    ) {
+        val pending = overridePending ?: _pendingAssistantAction.value ?: return
         if (_isAiBusy.value) return
+        _pendingAssistantAction.value = pending
         _isAiBusy.value = true
         _aiError.value = null
 
@@ -606,6 +637,8 @@ class FinanceViewModel(
                         if (outcome.actionSucceeded) {
                             _pendingAssistantAction.value = null
                             _feedbackMessage.value = "تم تنفيذ العملية وحفظها في قاعدة البيانات"
+                        } else {
+                            _pendingAssistantAction.value = outcome.pendingAction
                         }
                         appendAssistantReply(outcome.text, speakReply)
                     }

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -7,7 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -43,9 +47,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.MoneyMath
 import com.example.data.model.ContactRecord
@@ -64,13 +73,25 @@ import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.neonOutwardPop
 import com.example.ui.components.rememberSafeImeAction
+import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonOutline
 import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
 import com.example.ui.viewmodel.FinanceDashboardBundle
 import com.example.ui.viewmodel.FinanceViewModel
+import kotlin.math.max
+
+private enum class TxTypeFilter(val label: String) {
+    ALL("كل الأنواع"),
+    INCOME("إيرادات"),
+    EXPENSE("مصروفات"),
+    TRANSFER("تحويلات")
+}
 
 @Composable
 fun TransactionsScreen(
@@ -80,28 +101,55 @@ fun TransactionsScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var scopeFilter by remember { mutableStateOf<TxScope?>(null) }
+    var typeFilter by remember { mutableStateOf(TxTypeFilter.ALL) }
     var showCreateDialog by remember { mutableStateOf(openEditorInitially) }
     var editingTx by remember { mutableStateOf<TransactionRecord?>(null) }
     var deletingTx by remember { mutableStateOf<TransactionRecord?>(null) }
 
-    val filtered = remember(bundle.transactions, searchQuery, scopeFilter) {
+    val filtered = remember(bundle.transactions, searchQuery, scopeFilter, typeFilter) {
         bundle.transactions.filter { tx ->
             val matchScope = scopeFilter == null || tx.scope == scopeFilter?.name
+            val parsedType = TransactionType.safeValueOf(tx.txType)
+            val matchType = when (typeFilter) {
+                TxTypeFilter.ALL -> true
+                TxTypeFilter.INCOME -> parsedType.isOperationalIncome
+                TxTypeFilter.EXPENSE -> parsedType.isOperationalExpense
+                TxTypeFilter.TRANSFER -> !parsedType.isOperationalIncome && !parsedType.isOperationalExpense
+            }
             val q = searchQuery.trim()
             val matchSearch = q.isEmpty() ||
                 tx.description.contains(q, ignoreCase = true) ||
                 tx.category.contains(q, ignoreCase = true) ||
                 tx.txNumber.contains(q, ignoreCase = true) ||
+                tx.accountName.contains(q, ignoreCase = true) ||
                 (tx.projectName?.contains(q, ignoreCase = true) == true) ||
                 (tx.contactName?.contains(q, ignoreCase = true) == true)
-            matchScope && matchSearch
+            matchScope && matchType && matchSearch
         }
     }
 
+    val activeFiltered = remember(filtered) {
+        filtered.filter { it.status != TransactionStatus.VOIDED.name }
+    }
+    val totalIncomeMinor = remember(activeFiltered) {
+        activeFiltered
+            .filter { TransactionType.safeValueOf(it.txType).isOperationalIncome }
+            .sumOf { it.egpEquivalentMinor }
+    }
+    val totalExpenseMinor = remember(activeFiltered) {
+        activeFiltered
+            .filter { TransactionType.safeValueOf(it.txType).isOperationalExpense }
+            .sumOf { it.egpEquivalentMinor }
+    }
+    val netMinor = totalIncomeMinor - totalExpenseMinor
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Row(
@@ -109,21 +157,158 @@ fun TransactionsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("الإيرادات والمصروفات واليومية", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
-                    Text("${filtered.size} قيد مالي", style = MaterialTheme.typography.bodySmall)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "الإيرادات والمصروفات واليومية",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = NeonTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${activeFiltered.size} قيد مالي فعلي",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NeonTextSecondary
+                    )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = { showCreateDialog = true },
                     modifier = Modifier
-                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 6.dp)
                         .testTag("add_transaction_btn"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize)
+                    )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("معاملة جديدة")
+                    Text("معاملة جديدة", maxLines = 1)
+                }
+            }
+        }
+
+        // Compact KPI Summary + Real Canvas Indicator Chart (only computed from live entries)
+        item {
+            NeonGlassCard(
+                modifier = Modifier.fillMaxWidth().testTag("tx_summary_card"),
+                accentColor = ElectricBlue,
+                cornerRadius = FinanceDimens.CardCornerRadius
+            ) {
+                Column(
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.05f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.28f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("القيود", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
+                                Text(
+                                    activeFiltered.size.toString(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = ElectricBlue,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.05f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ProfitGreen.copy(alpha = 0.30f)),
+                            modifier = Modifier.weight(1.3f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("الإيرادات", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
+                                Text(
+                                    MoneyMath.formatMoney(totalIncomeMinor),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = ProfitGreen,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.05f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, LossRed.copy(alpha = 0.30f)),
+                            modifier = Modifier.weight(1.3f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("المصروفات", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
+                                Text(
+                                    MoneyMath.formatMoney(totalExpenseMinor),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = LossRed,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "صافي الحركة التشغيلية (دون التحويلات):",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NeonTextSecondary
+                        )
+                        Text(
+                            MoneyMath.formatMoney(netMinor),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (netMinor >= 0L) ProfitGreen else LossRed
+                        )
+                    }
+
+                    if (totalIncomeMinor > 0L || totalExpenseMinor > 0L) {
+                        val maxVal = max(totalIncomeMinor, totalExpenseMinor).coerceAtLeast(1L).toFloat()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                Triple("الإيرادات التشغيلية", totalIncomeMinor, ProfitGreen),
+                                Triple("المصروفات التشغيلية", totalExpenseMinor, LossRed)
+                            ).forEach { (_, amount, barColor) ->
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                ) {
+                                    drawRoundRect(
+                                        color = Color(0x26FFFFFF),
+                                        cornerRadius = CornerRadius(6f, 6f),
+                                        size = size
+                                    )
+                                    val ratio = (amount.toFloat() / maxVal).coerceIn(0f, 1f)
+                                    if (ratio > 0f) {
+                                        drawRoundRect(
+                                            color = barColor,
+                                            cornerRadius = CornerRadius(6f, 6f),
+                                            size = Size(width = max(size.width * ratio, 10f), height = size.height),
+                                            topLeft = Offset.Zero
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -132,28 +317,40 @@ fun TransactionsScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                label = { Text("بحث برقم القيد، الوصف، التصنيف، المشروع، أو العميل") },
+                label = { Text("بحث بالوصف، رقم القيد، الحساب، المشروع، أو العميل", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier.fillMaxWidth().testTag("tx_search_input"),
-                singleLine = true
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
             )
         }
 
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = scopeFilter == null,
-                        onClick = { scopeFilter = null },
-                        label = { Text("الكل") }
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = scopeFilter == null,
+                            onClick = { scopeFilter = null },
+                            label = { Text("كل النطاقات", maxLines = 1) }
+                        )
+                    }
+                    items(TxScope.entries) { sc ->
+                        FilterChip(
+                            selected = scopeFilter == sc,
+                            onClick = { scopeFilter = sc },
+                            label = { Text(sc.arabicLabel, maxLines = 1) }
+                        )
+                    }
                 }
-                items(TxScope.entries) { sc ->
-                    FilterChip(
-                        selected = scopeFilter == sc,
-                        onClick = { scopeFilter = sc },
-                        label = { Text(sc.arabicLabel) }
-                    )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(TxTypeFilter.entries) { tf ->
+                        FilterChip(
+                            selected = typeFilter == tf,
+                            onClick = { typeFilter = tf },
+                            label = { Text(tf.label, maxLines = 1) }
+                        )
+                    }
                 }
             }
         }
@@ -183,27 +380,40 @@ fun TransactionsScreen(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = amountColor,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(tx.description, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    tx.description,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NeonTextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     "${tx.txNumber} • ${MoneyMath.formatDate(tx.txDateMillis)} • ${TxScope.safeValueOf(tx.scope).arabicLabel}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = NeonTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 MoneyMath.formatMoney(tx.amountMinor, tx.currency),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = amountColor
+                                color = amountColor,
+                                maxLines = 1
                             )
                         }
 
@@ -214,13 +424,17 @@ fun TransactionsScreen(
                         ) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, NeonOutline),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 Text(
                                     "${type.arabicLabel} • ${tx.accountName}" +
                                         (tx.projectName?.let { " • $it" } ?: "") +
                                         (tx.contactName?.let { " • $it" } ?: ""),
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }

@@ -67,6 +67,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -113,6 +114,8 @@ import com.example.data.auth.OwnerAuthProvider
 import com.example.data.auth.OwnerSession
 import com.example.data.model.AuditAction
 import com.example.data.model.FinancialAccount
+import com.example.data.model.FinancialScope
+import com.example.data.model.LiabilityCategory
 import com.example.data.model.ProjectRecord
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
@@ -130,6 +133,7 @@ import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.LossRedContainer
 import com.example.ui.theme.NeonGlassSurface
@@ -458,6 +462,14 @@ fun AiAssistantScreen(
                 icon = Icons.Default.AddCircleOutline,
                 tint = WarningAmber,
                 autoExecute = false
+            ),
+            QuickCommandTile(
+                title = "تسجيل التزام مالي",
+                subtitle = "دين / شيك / التزام مورد",
+                prompt = "سجل لي التزام مالي بقيمة ",
+                icon = Icons.Default.AddCircleOutline,
+                tint = BrightGold,
+                autoExecute = false
             )
         )
     }
@@ -471,12 +483,12 @@ fun AiAssistantScreen(
         NeonGlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = FinanceDimens.ScreenHorizontalPadding, vertical = 8.dp),
             accentColor = RoyalPurple,
-            cornerRadius = 18.dp
+            cornerRadius = FinanceDimens.HeroCornerRadius
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -488,8 +500,8 @@ fun AiAssistantScreen(
                         NeonIconBadge(
                             icon = Icons.Default.AutoAwesome,
                             tint = ElectricBlue,
-                            size = 40.dp,
-                            iconSize = 22.dp
+                            size = 44.dp,
+                            iconSize = FinanceDimens.AiAssistantIconSize
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
@@ -569,18 +581,18 @@ fun AiAssistantScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = FinanceDimens.ScreenHorizontalPadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
         ) {
             if (messages.isEmpty() && streamingText == null) {
                 item {
                     NeonGlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         accentColor = ElectricBlue,
-                        cornerRadius = 18.dp
+                        cornerRadius = FinanceDimens.HeroCornerRadius
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -798,7 +810,12 @@ fun AiAssistantScreen(
                     PendingActionConfirmationCard(
                         action = pending,
                         isBusy = isBusy,
-                        onConfirm = { viewModel.confirmPendingAssistantAction(speakReply = autoSpeakReplies) },
+                        onConfirm = { confirmedAction ->
+                            viewModel.confirmPendingAssistantAction(
+                                speakReply = autoSpeakReplies,
+                                overridePending = confirmedAction
+                            )
+                        },
                         onCancel = { viewModel.cancelPendingAssistantAction() }
                     )
                 }
@@ -979,7 +996,7 @@ fun AiAssistantScreen(
                         color = if (isListening) LossRed.copy(alpha = 0.24f) else ElectricBlue.copy(alpha = 0.16f),
                         border = BorderStroke(1.2.dp, if (isListening) LossRed else ElectricBlue.copy(alpha = 0.80f)),
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(FinanceDimens.AiComposerButtonSize)
                             .neonOutwardPop(
                                 accentColor = if (isListening) LossRed else ElectricBlue,
                                 cornerRadius = 14.dp,
@@ -992,7 +1009,7 @@ fun AiAssistantScreen(
                                 imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
                                 contentDescription = if (isListening) "إيقاف الاستماع" else "إدخال صوتي بالعربية",
                                 tint = if (isListening) LossRed else ElectricBlue,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(FinanceDimens.AiMicIconSize)
                             )
                         }
                     }
@@ -1034,7 +1051,7 @@ fun AiAssistantScreen(
                     color = if (sendEnabled) RoyalPurple else Color.White.copy(alpha = 0.08f),
                     border = BorderStroke(1.2.dp, if (sendEnabled) ElectricBlue else NeonOutline),
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(FinanceDimens.AiComposerButtonSize)
                         .neonOutwardPop(
                             accentColor = if (sendEnabled) RoyalPurple else NeonOutline,
                             cornerRadius = 14.dp,
@@ -1047,7 +1064,7 @@ fun AiAssistantScreen(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "تنفيذ وإرسال",
                             tint = if (sendEnabled) Color.White else NeonTextSecondary,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(FinanceDimens.AiSendIconSize)
                         )
                     }
                 }
@@ -1072,23 +1089,37 @@ fun AiAssistantScreen(
 private fun PendingActionConfirmationCard(
     action: PendingAssistantAction,
     isBusy: Boolean,
-    onConfirm: () -> Unit,
+    onConfirm: (PendingAssistantAction) -> Unit,
     onCancel: () -> Unit
 ) {
+    val liabilityAction = action as? PendingAssistantAction.CreateLiability
+    var editedTitle by remember(action.actionId, liabilityAction?.title) {
+        mutableStateOf(liabilityAction?.title.orEmpty())
+    }
+    var editedCreditor by remember(action.actionId, liabilityAction?.creditorName) {
+        mutableStateOf(liabilityAction?.creditorName.orEmpty())
+    }
+    var editedScope by remember(action.actionId, liabilityAction?.scope) {
+        mutableStateOf(liabilityAction?.scope ?: FinancialScope.COMPANY)
+    }
+    var validationError by remember(action.actionId) { mutableStateOf<String?>(null) }
+
     NeonGlassCard(
-        modifier = Modifier.fillMaxWidth().testTag("assistant_pending_action_card"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assistant_pending_action_card"),
         accentColor = BrightGold,
-        cornerRadius = 18.dp
+        cornerRadius = FinanceDimens.HeroCornerRadius
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 NeonIconBadge(
                     icon = Icons.Default.Warning,
                     tint = BrightGold,
-                    size = 34.dp,
+                    size = 36.dp,
                     iconSize = 18.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1107,6 +1138,64 @@ private fun PendingActionConfirmationCard(
                     color = NeonTextPrimary
                 )
             }
+
+            if (liabilityAction != null) {
+                HorizontalDivider(color = NeonOutline)
+                Text(
+                    text = "راجع أو استكمل بيانات الالتزام قبل الحفظ:",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ElectricBlue
+                )
+                OutlinedTextField(
+                    value = editedTitle,
+                    onValueChange = {
+                        editedTitle = it
+                        validationError = null
+                    },
+                    label = { Text("بيان الالتزام *") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_liability_title_input")
+                )
+                OutlinedTextField(
+                    value = editedCreditor,
+                    onValueChange = {
+                        editedCreditor = it
+                        validationError = null
+                    },
+                    label = { Text("الدائن / المستفيد *") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_liability_creditor_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = editedScope == FinancialScope.COMPANY,
+                        onClick = { editedScope = FinancialScope.COMPANY },
+                        label = { Text("حسابات الشركة") },
+                        modifier = Modifier.testTag("pending_liability_scope_company")
+                    )
+                    FilterChip(
+                        selected = editedScope == FinancialScope.PERSONAL,
+                        onClick = { editedScope = FinancialScope.PERSONAL },
+                        label = { Text("الحساب الشخصي") },
+                        modifier = Modifier.testTag("pending_liability_scope_personal")
+                    )
+                }
+                if (validationError != null) {
+                    Text(
+                        text = validationError.orEmpty(),
+                        color = LossRed,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1114,19 +1203,55 @@ private fun PendingActionConfirmationCard(
                 OutlinedButton(
                     onClick = onCancel,
                     enabled = !isBusy,
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("assistant_cancel_action_btn"),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("assistant_cancel_action_btn"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("إلغاء", color = NeonTextPrimary)
                 }
                 Button(
-                    onClick = onConfirm,
+                    onClick = {
+                        if (liabilityAction != null) {
+                            if (editedTitle.isBlank() || editedCreditor.isBlank()) {
+                                validationError = "يرجى إدخال بيان الالتزام واسم الدائن قبل الحفظ"
+                            } else {
+                                val updatedCategory = if (editedScope == FinancialScope.PERSONAL &&
+                                    liabilityAction.category == LiabilityCategory.COMPANY_DEBT
+                                ) {
+                                    LiabilityCategory.PERSONAL_DEBT
+                                } else if (editedScope == FinancialScope.COMPANY &&
+                                    liabilityAction.category == LiabilityCategory.PERSONAL_DEBT
+                                ) {
+                                    LiabilityCategory.COMPANY_DEBT
+                                } else {
+                                    liabilityAction.category
+                                }
+                                onConfirm(
+                                    liabilityAction.copy(
+                                        title = editedTitle.trim(),
+                                        creditorName = editedCreditor.trim(),
+                                        scope = editedScope,
+                                        category = updatedCategory,
+                                        scopeExplicit = true,
+                                        needsMissingDetails = false
+                                    )
+                                )
+                            }
+                        } else {
+                            onConfirm(action)
+                        }
+                    },
                     enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ProfitGreen,
                         contentColor = Color(0xFF041A0E)
                     ),
-                    modifier = Modifier.weight(1.4f).minimumInteractiveComponentSize().testTag("assistant_confirm_action_btn"),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("assistant_confirm_action_btn"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("تأكيد والتنفيذ الفعلي", fontWeight = FontWeight.Bold)

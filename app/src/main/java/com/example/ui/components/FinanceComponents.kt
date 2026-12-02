@@ -82,6 +82,7 @@ import com.example.data.sync.SyncVisualState
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueContainer
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.LossRedContainer
 import com.example.ui.theme.NeonBackground
@@ -207,15 +208,16 @@ fun NeonIconBadge(
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
+    size: Dp = FinanceDimens.CardIconContainerSize,
+    iconSize: Dp = FinanceDimens.CardIconSize,
+    cornerRadius: Dp = FinanceDimens.CardIconCornerRadius,
     contentDescription: String? = null
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(cornerRadius)
     Surface(
         modifier = modifier
             .size(size)
-            .neonOutwardPop(accentColor = tint, cornerRadius = 12.dp, elevation = 6.dp),
+            .neonOutwardPop(accentColor = tint, cornerRadius = cornerRadius, elevation = 5.dp),
         shape = shape,
         color = tint.copy(alpha = 0.16f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.62f))
@@ -315,13 +317,13 @@ fun ExecutiveHeroBanner(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .neonOutwardPop(accentColor = RoyalPurple, cornerRadius = 22.dp, elevation = 12.dp),
-        shape = RoundedCornerShape(22.dp),
+            .neonOutwardPop(accentColor = RoyalPurple, cornerRadius = FinanceDimens.HeroCornerRadius, elevation = 10.dp),
+        shape = RoundedCornerShape(FinanceDimens.HeroCornerRadius),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         border = BorderStroke(
-            1.4.dp,
+            1.3.dp,
             Brush.linearGradient(
-                listOf(RoyalPurple.copy(alpha = 0.90f), ElectricBlue.copy(alpha = 0.85f), BrightGold.copy(alpha = 0.65f))
+                listOf(RoyalPurple.copy(alpha = 0.85f), ElectricBlue.copy(alpha = 0.80f), BrightGold.copy(alpha = 0.60f))
             )
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -330,9 +332,9 @@ fun ExecutiveHeroBanner(
             modifier = Modifier.background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xE625114A),
-                        Color(0xE6131E3E),
-                        Color(0xE60B2942)
+                        Color(0xE61F103D),
+                        Color(0xE6121C38),
+                        Color(0xE60B243B)
                     )
                 )
             )
@@ -340,7 +342,7 @@ fun ExecutiveHeroBanner(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
+                    .height(2.5.dp)
                     .background(
                         Brush.horizontalGradient(
                             listOf(RoyalPurple, ElectricBlue, BrightGold)
@@ -348,8 +350,8 @@ fun ExecutiveHeroBanner(
                     )
             )
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -376,7 +378,7 @@ fun ExecutiveHeroBanner(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         color = BrightGold.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.55f))
                     ) {
                         Text(
@@ -384,12 +386,12 @@ fun ExecutiveHeroBanner(
                             color = BrightGold,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = primaryMetricLabel,
                         style = MaterialTheme.typography.labelMedium,
@@ -407,12 +409,12 @@ fun ExecutiveHeroBanner(
 
                 Surface(
                     color = Color.White.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.30f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -452,27 +454,31 @@ fun FinancialKpiCard(
     NeonGlassCard(
         modifier = modifier,
         accentColor = accentColor,
-        cornerRadius = 18.dp,
+        cornerRadius = FinanceDimens.CardCornerRadius,
         onClick = onClick
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 NeonIconBadge(
                     icon = icon,
                     tint = accentColor,
-                    size = 34.dp,
-                    iconSize = 18.dp
+                    size = FinanceDimens.CardIconContainerSize,
+                    iconSize = FinanceDimens.CardIconSize,
+                    cornerRadius = FinanceDimens.CardIconCornerRadius
                 )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
                     color = NeonTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
             Text(
@@ -488,7 +494,7 @@ fun FinancialKpiCard(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = NeonTextSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -511,11 +517,11 @@ fun FinancialComparisonChart(
     NeonGlassCard(
         modifier = modifier.fillMaxWidth(),
         accentColor = RoyalPurple,
-        cornerRadius = 18.dp
+        cornerRadius = FinanceDimens.CardCornerRadius
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = "المؤشر المالي المرئي",
@@ -529,7 +535,7 @@ fun FinancialComparisonChart(
                 Triple("المصروفات التشغيلية", expenseMinor.coerceAtLeast(0L), BrightGold)
             )
             bars.forEach { (label, amount, color) ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -555,7 +561,7 @@ fun FinancialComparisonChart(
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(9.dp)
+                            .height(8.dp)
                     ) {
                         drawRoundRect(
                             color = Color(0x28FFFFFF),
@@ -590,20 +596,21 @@ fun EmptyFinanceState(
     NeonGlassCard(
         modifier = Modifier.fillMaxWidth(),
         accentColor = ElectricBlue,
-        cornerRadius = 18.dp
+        cornerRadius = FinanceDimens.CardCornerRadius
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(22.dp),
+                .padding(FinanceDimens.CardInnerPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             NeonIconBadge(
                 icon = icon,
                 tint = ElectricBlue,
-                size = 52.dp,
-                iconSize = 26.dp
+                size = FinanceDimens.CardIconContainerSize,
+                iconSize = FinanceDimens.CardIconSize,
+                cornerRadius = FinanceDimens.CardIconCornerRadius
             )
             Text(
                 text = title,
@@ -618,7 +625,10 @@ fun EmptyFinanceState(
             if (actionLabel != null && onAction != null) {
                 Button(
                     onClick = onAction,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag(testTag),
+                    modifier = Modifier
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .minimumInteractiveComponentSize()
+                        .testTag(testTag),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
                     shape = RoundedCornerShape(12.dp)
                 ) {

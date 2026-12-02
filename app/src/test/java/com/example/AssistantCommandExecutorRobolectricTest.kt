@@ -12,6 +12,7 @@ import com.example.data.model.ContactRecord
 import com.example.data.model.ContactType
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialScope
+import com.example.data.model.LiabilityRecord
 import com.example.data.model.PaymentMethod
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionStatus
@@ -333,5 +334,234 @@ class AssistantCommandExecutorRobolectricTest {
         ) as AssistantExecutionOutcome.Reply
         assertNull(ambiguousReply.pendingAction)
         assertEquals(1, repo.loadLiveSnapshot().transactions.size)
+    }
+
+    @Test
+    fun `liability 2000 EGP command asks missing details completes persists in Room updates liabilities without altering cash`() = runBlocking {
+        repo.saveAccount(
+            FinancialAccount(
+                name = "خزينة الشركة الرئيسية",
+                accountType = AccountType.CASHBOX.name,
+                scope = FinancialScope.COMPANY.name,
+                openingBalanceMinor = 500_000L // 5,000.00 EGP
+            )
+        ).getOrThrow()
+
+        // Step 1: Natural Arabic liability command
+        val step1 = engine.processPrompt(
+            prompt = "سجل لي التزام مالي بقيمة 2000 جنيه",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+
+        val draft1 = step1.pendingAction as? PendingAssistantAction.CreateLiability
+        assertNotNull(draft1)
+        assertEquals(200_000L, draft1!!.originalAmountMinor)
+        assertEquals("EGP", draft1.currency)
+        assertTrue(draft1.needsMissingDetails)
+        assertTrue(step1.text.contains("2,000.00"))
+        assertTrue(step1.text.contains("الدائن") || step1.text.contains("بيان"))
+
+        // Nothing saved before confirmation
+        assertEquals(0, repo.loadLiveSnapshot().liabilities.size)
+
+        // Step 2: Provide missing creditor + scope via natural follow-up
+        val step2 = engine.processPrompt(
+            prompt = "مورد توريدات مدرسية - الشركة",
+            pendingAction = draft1,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+
+        val ready = step2.pendingAction as? PendingAssistantAction.CreateLiability
+        assertNotNull(ready)
+        assertFalse(ready!!.needsMissingDetails)
+        assertEquals(FinancialScope.COMPANY, ready.scope)
+        assertTrue(ready.isReadyToPersist)
+
+        // Step 3: Confirm & persist to Room
+        val step3 = engine.confirmPendingAction(ready) as AssistantExecutionOutcome.Reply
+        assertTrue(step3.actionSucceeded)
+        assertTrue(step3.text.contains("2,000.00"))
+
+        val snap = repo.loadLiveSnapshot()
+        assertEquals(1, snap.liabilities.size)
+        val saved = snap.liabilities.first()
+        assertEquals(200_000L, saved.originalAmountMinor)
+        assertEquals(200_000L, saved.remainingAmountMinor)
+        assertEquals(FinancialScope.COMPANY.name, saved.scope)
+
+        // Overview totals updated accurately: liabilities == 2000 EGP, cash & expenses untouched
+        val overview = com.example.domain.FinancialEngine.computeCombinedOverview(
+            snap.accounts, snap.assets, snap.liabilities, snap.transactions
+        )
+        assertEquals(200_000L, overview.totalLiabilitiesMinor)
+        assertEquals(200_000L, overview.company.totalLiabilitiesMinor)
+        assertEquals(0L, overview.personal.totalLiabilitiesMinor)
+        assertEquals(500_000L, overview.totalCashAvailableMinor)
+        assertEquals(0L, overview.company.operationalExpenseMinor)
+
+        // Assistant queries liabilities accurately right after persistence
+        val listReply = engine.processPrompt(
+            prompt = "اعرض الالتزامات",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+        assertTrue(listReply.text.contains("2,000.00"))
+        assertTrue(listReply.text.contains(saved.creditorName))
+    }
+
+    @Test
+    fun `expense 1500 EGP and income 5000 EGP update real balances accurately`() = runBlocking {
+        val accId = repo.saveAccount(
+            FinancialAccount(
+                name = "خزينة التشغيل",
+                accountType = AccountType.CASHBOX.name,
+                scope = FinancialScope.COMPANY.name,
+                openingBalanceMinor = 100_000L // 1,000.00 EGP
+            )
+        ).getOrThrow()
+
+        val expenseDraft = (engine.processPrompt(
+            prompt = "سجّل مصروف 1500 جنيه نقل مواد غذائية",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply).pendingAction as PendingAssistantAction.CreateTransaction
+        val expenseRes = engine.confirmPendingAction(expenseDraft) as AssistantExecutionOutcome.Reply
+        assertTrue(expenseRes.actionSucceeded)
+
+        val incomeDraft = (engine.processPrompt(
+            prompt = "سجّل إيراد 5000 جنيه دفعة عقد تغذية",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply).pendingAction as PendingAssistantAction.CreateTransaction
+        val incomeRes = engine.confirmPendingAction(incomeDraft) as AssistantExecutionOutcome.Reply
+        assertTrue(incomeRes.actionSucceeded)
+
+        val snap = repo.loadLiveSnapshot()
+        assertEquals(2, snap.transactions.size)
+        // 1,000 - 1,500 + 5,000 = 4,500.00 EGP (450,000 minor)
+        assertEquals(450_000L, snap.accounts.first { it.id == accId }.currentBalanceMinor)
+
+        val overview = com.example.domain.FinancialEngine.computeCombinedOverview(
+            snap.accounts, snap.assets, snap.liabilities, snap.transactions
+        )
+        assertEquals(500_000L, overview.company.operationalIncomeMinor)
+        assertEquals(150_000L, overview.company.operationalExpenseMinor)
+        assertEquals(450_000L, overview.totalCashAvailableMinor)
+    }
+
+    @Test
+    fun `closing and reopening file-backed Room database preserves liabilities transactions and assistant queries`() = runBlocking {
+        val dbFile = java.io.File(context.cacheDir, "reopen_persistence_test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val db1 = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .allowMainThreadQueries()
+            .build()
+        val repo1 = FinancialRepository(
+            roomDb = db1,
+            cloudTransport = cloud,
+            networkProvider = network,
+            uidProvider = { currentUid },
+            emailProvider = { "hamzaelhelaly15@gmail.com" }
+        )
+        val engine1 = AssistantCommandEngine(repo1)
+
+        repo1.saveAccount(
+            FinancialAccount(
+                name = "الخزينة الرئيسية",
+                accountType = AccountType.CASHBOX.name,
+                scope = FinancialScope.COMPANY.name,
+                openingBalanceMinor = 200_000L // 2,000 EGP
+            )
+        ).getOrThrow()
+
+        // Record 2,000 EGP liability
+        val liabStep1 = (engine1.processPrompt("سجل لي التزام مالي بقيمة 2000 جنيه", null, false)
+            as AssistantExecutionOutcome.Reply).pendingAction as PendingAssistantAction.CreateLiability
+        val liabReady = (engine1.processPrompt("التزام مورد حبوب - الشركة", liabStep1, false)
+            as AssistantExecutionOutcome.Reply).pendingAction as PendingAssistantAction.CreateLiability
+        assertTrue((engine1.confirmPendingAction(liabReady) as AssistantExecutionOutcome.Reply).actionSucceeded)
+
+        // Record 1,500 EGP expense & 5,000 EGP income
+        val expPending = (engine1.processPrompt("سجّل مصروف 1500 جنيه شحن", null, false)
+            as AssistantExecutionOutcome.Reply).pendingAction!!
+        assertTrue((engine1.confirmPendingAction(expPending) as AssistantExecutionOutcome.Reply).actionSucceeded)
+
+        val incPending = (engine1.processPrompt("سجّل إيراد 5000 جنيه توريد", null, false)
+            as AssistantExecutionOutcome.Reply).pendingAction!!
+        assertTrue((engine1.confirmPendingAction(incPending) as AssistantExecutionOutcome.Reply).actionSucceeded)
+
+        db1.close()
+
+        // Reopen completely new Room instance & repository & assistant engine
+        val db2 = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo2 = FinancialRepository(
+                roomDb = db2,
+                cloudTransport = cloud,
+                networkProvider = network,
+                uidProvider = { currentUid },
+                emailProvider = { "hamzaelhelaly15@gmail.com" }
+            )
+            val engine2 = AssistantCommandEngine(repo2)
+
+            val persisted = repo2.loadLiveSnapshot()
+            assertEquals(1, persisted.liabilities.size)
+            assertEquals(200_000L, persisted.liabilities.first().remainingAmountMinor)
+            assertEquals(2, persisted.transactions.size)
+            assertEquals(550_000L, persisted.accounts.first().currentBalanceMinor) // 2,000 - 1,500 + 5,000
+
+            val treasuryAfterRestart = engine2.processPrompt("اعرض رصيد الخزينة", null, false) as AssistantExecutionOutcome.Reply
+            assertTrue(treasuryAfterRestart.text.contains("5,500.00"))
+
+            val liabilitiesAfterRestart = engine2.processPrompt("اعرض الالتزامات", null, false) as AssistantExecutionOutcome.Reply
+            assertTrue(liabilitiesAfterRestart.text.contains("2,000.00"))
+        } finally {
+            db2.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `assistant idempotency and repository duplicate guard prevent double execution`() = runBlocking {
+        repo.saveAccount(
+            FinancialAccount(
+                name = "خزينة الاختبار",
+                accountType = AccountType.CASHBOX.name,
+                scope = FinancialScope.COMPANY.name,
+                openingBalanceMinor = 300_000L
+            )
+        ).getOrThrow()
+
+        val txPending = (engine.processPrompt(
+            prompt = "سجّل مصروف 500 جنيه صيانة",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply).pendingAction as PendingAssistantAction.CreateTransaction
+
+        val firstConfirm = engine.confirmPendingAction(txPending) as AssistantExecutionOutcome.Reply
+        assertTrue(firstConfirm.actionSucceeded)
+
+        // Repeating the exact same actionId must not mutate Room a second time
+        val secondConfirm = engine.confirmPendingAction(txPending) as AssistantExecutionOutcome.Reply
+        assertFalse(secondConfirm.actionSucceeded)
+        assertEquals(1, repo.loadLiveSnapshot().transactions.size)
+        assertEquals(250_000L, repo.loadLiveSnapshot().accounts.first().currentBalanceMinor)
+
+        // Direct repository duplicate liability save within 60 seconds is rejected
+        val liab = LiabilityRecord(
+            title = "شيك مورد ألبان",
+            creditorName = "شركة الألبان",
+            scope = FinancialScope.COMPANY.name,
+            originalAmountMinor = 200_000L,
+            remainingAmountMinor = 200_000L
+        )
+        assertTrue(repo.saveLiability(liab).isSuccess)
+        val duplicateSave = repo.saveLiability(liab)
+        assertTrue(duplicateSave.isFailure)
+        assertEquals(1, repo.loadLiveSnapshot().liabilities.size)
     }
 }

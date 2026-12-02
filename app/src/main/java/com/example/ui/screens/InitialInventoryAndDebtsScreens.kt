@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,17 +20,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,9 +52,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.MoneyMath
 import com.example.data.model.AssetCategory
@@ -76,8 +80,11 @@ import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.NeonOutline
 import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
 import com.example.ui.viewmodel.FinanceDashboardBundle
@@ -90,16 +97,57 @@ fun DebtsAndRestructuringScreen(
     initialTab: Int = 0
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
+    var scopeFilter by remember { mutableStateOf<FinancialScope?>(null) }
     var showAddLiability by remember { mutableStateOf(false) }
+    var editingLiability by remember { mutableStateOf<LiabilityRecord?>(null) }
+    var pendingEditLiability by remember { mutableStateOf<LiabilityRecord?>(null) }
     var showAddAsset by remember { mutableStateOf(false) }
     var payingLiability by remember { mutableStateOf<LiabilityRecord?>(null) }
     var deletingLiability by remember { mutableStateOf<LiabilityRecord?>(null) }
     var deletingAsset by remember { mutableStateOf<AssetRecord?>(null) }
 
-    val prioritized = bundle.prioritizedDebts
-    val totalOwed = bundle.liabilities
-        .filter { it.status != LiabilityStatus.SETTLED.name }
-        .sumOf { it.remainingAmountMinor }
+    val activePrioritized = bundle.prioritizedDebts
+    val settledItems = remember(bundle.liabilities) {
+        bundle.liabilities
+            .filter { it.status == LiabilityStatus.SETTLED.name || it.remainingAmountMinor <= 0L }
+            .map {
+                DebtPriorityItem(
+                    liability = it,
+                    priorityScore = 0,
+                    isOverdue = false,
+                    daysUntilDue = 0L,
+                    priorityReasonAr = "مسدد بالكامل"
+                )
+            }
+    }
+    val allDebtItems = remember(activePrioritized, settledItems) {
+        activePrioritized + settledItems
+    }
+    val filteredDebtItems = remember(allDebtItems, scopeFilter) {
+        if (scopeFilter == null) {
+            allDebtItems
+        } else {
+            allDebtItems.filter { FinancialScope.safeValueOf(it.liability.scope) == scopeFilter }
+        }
+    }
+
+    val companyOwed = remember(bundle.liabilities) {
+        bundle.liabilities
+            .filter {
+                it.status != LiabilityStatus.SETTLED.name &&
+                    FinancialScope.safeValueOf(it.scope) == FinancialScope.COMPANY
+            }
+            .sumOf { it.remainingAmountMinor }
+    }
+    val personalOwed = remember(bundle.liabilities) {
+        bundle.liabilities
+            .filter {
+                it.status != LiabilityStatus.SETTLED.name &&
+                    FinancialScope.safeValueOf(it.scope) == FinancialScope.PERSONAL
+            }
+            .sumOf { it.remainingAmountMinor }
+    }
+    val totalOwed = companyOwed + personalOwed
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
@@ -112,25 +160,125 @@ fun DebtsAndRestructuringScreen(
             0 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(
+                        horizontal = FinanceDimens.ScreenHorizontalPadding,
+                        vertical = FinanceDimens.ScreenVerticalPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
                 ) {
                     item {
                         ExecutiveHeroBanner(
                             title = "سجل الديون والالتزامات والشيكات",
-                            subtitle = "مرتبة تلقائياً حسب المخاطر القانونية وتاريخ الاستحقاق",
+                            subtitle = "مفصول بين الشركة والشخصي ومرتب حسب الأولوية",
                             primaryMetricLabel = "إجمالي الالتزامات المتبقية",
                             primaryMetricValue = MoneyMath.formatMoney(totalOwed),
                             secondaryMetricLabel = "السيولة النقدية المتاحة للسداد",
                             secondaryMetricValue = MoneyMath.formatMoney(bundle.overview.totalCashAvailableMinor)
                         )
                     }
+
+                    // Strict separation between Company and Personal liabilities
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            NeonGlassCard(
+                                modifier = Modifier.weight(1f),
+                                accentColor = ElectricBlue,
+                                cornerRadius = FinanceDimens.CardCornerRadius
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Business, contentDescription = null, tint = ElectricBlue)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "التزامات الشركة",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = NeonTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = MoneyMath.formatMoney(companyOwed),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ElectricBlue,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            NeonGlassCard(
+                                modifier = Modifier.weight(1f),
+                                accentColor = RoyalPurple,
+                                cornerRadius = FinanceDimens.CardCornerRadius
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Person, contentDescription = null, tint = RoyalPurple)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "الالتزامات الشخصية",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = NeonTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = MoneyMath.formatMoney(personalOwed),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NeonTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Scope Filter Chips
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = scopeFilter == null,
+                                onClick = { scopeFilter = null },
+                                label = { Text("الكل (${allDebtItems.size})", maxLines = 1) },
+                                modifier = Modifier.testTag("debts_filter_all")
+                            )
+                            FilterChip(
+                                selected = scopeFilter == FinancialScope.COMPANY,
+                                onClick = { scopeFilter = FinancialScope.COMPANY },
+                                label = { Text("الشركة", maxLines = 1) },
+                                modifier = Modifier.testTag("debts_filter_company")
+                            )
+                            FilterChip(
+                                selected = scopeFilter == FinancialScope.PERSONAL,
+                                onClick = { scopeFilter = FinancialScope.PERSONAL },
+                                label = { Text("الشخصية", maxLines = 1) },
+                                modifier = Modifier.testTag("debts_filter_personal")
+                            )
+                        }
+                    }
+
                     item {
                         Button(
                             onClick = { showAddLiability = true },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(FinanceDimens.PrimaryActionButtonSize)
                                 .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
                                 .testTag("add_liability_btn"),
                             shape = RoundedCornerShape(14.dp),
@@ -138,24 +286,29 @@ fun DebtsAndRestructuringScreen(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("تسجيل دين / قسط / شيك / كمبيالة")
+                            Text("تسجيل التزام / دين / قسط / شيك")
                         }
                     }
-                    if (prioritized.isEmpty() && bundle.liabilities.isEmpty()) {
+                    if (filteredDebtItems.isEmpty()) {
                         item {
                             EmptyFinanceState(
                                 icon = Icons.Default.ReceiptLong,
-                                title = "لا توجد التزامات أو ديون مسجلة",
-                                description = "سجّل الديون الشخصية أو التزامات الشركة والشيكات وأرصدة الموردين لترتيب أولويات السداد.",
-                                actionLabel = "إضافة أول التزام",
+                                title = if (bundle.liabilities.isEmpty()) {
+                                    "لا توجد التزامات أو ديون مسجلة"
+                                } else {
+                                    "لا توجد التزامات في هذا النطاق"
+                                },
+                                description = "سجّل الالتزامات الشخصية أو التزامات الشركة والشيكات وأرصدة الموردين لمتابعة السداد.",
+                                actionLabel = "إضافة التزام جديد",
                                 onAction = { showAddLiability = true }
                             )
                         }
                     } else {
-                        items(prioritized, key = { it.liability.id }) { item ->
+                        items(filteredDebtItems, key = { it.liability.id }) { item ->
                             LiabilityPriorityCard(
                                 item = item,
                                 onPay = { payingLiability = item.liability },
+                                onEdit = { editingLiability = item.liability },
                                 onDelete = { deletingLiability = item.liability }
                             )
                         }
@@ -166,8 +319,11 @@ fun DebtsAndRestructuringScreen(
             1 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(
+                        horizontal = FinanceDimens.ScreenHorizontalPadding,
+                        vertical = FinanceDimens.ScreenVerticalPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
                 ) {
                     item {
                         ExecutiveHeroBanner(
@@ -184,7 +340,7 @@ fun DebtsAndRestructuringScreen(
                             onClick = { showAddAsset = true },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(FinanceDimens.PrimaryActionButtonSize)
                                 .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 8.dp)
                                 .testTag("add_asset_btn"),
                             shape = RoundedCornerShape(14.dp),
@@ -359,11 +515,35 @@ fun DebtsAndRestructuringScreen(
 
     if (showAddLiability) {
         LiabilityEditorDialog(
+            initial = null,
             onSave = {
                 viewModel.saveLiability(it)
                 showAddLiability = false
             },
             onDismiss = { showAddLiability = false }
+        )
+    }
+
+    editingLiability?.let { current ->
+        LiabilityEditorDialog(
+            initial = current,
+            onSave = { updated ->
+                editingLiability = null
+                pendingEditLiability = updated
+            },
+            onDismiss = { editingLiability = null }
+        )
+    }
+
+    pendingEditLiability?.let { updated ->
+        ConfirmSensitiveActionDialog(
+            title = "تأكيد تعديل الالتزام",
+            message = "هل تريد حفظ التعديلات على الالتزام (${updated.title}) بقيمة ${MoneyMath.formatMoney(updated.originalAmountMinor, updated.currency)}؟",
+            onConfirm = {
+                viewModel.saveLiability(updated)
+                pendingEditLiability = null
+            },
+            onDismiss = { pendingEditLiability = null }
         )
     }
 
@@ -418,52 +598,95 @@ fun DebtsAndRestructuringScreen(
 private fun LiabilityPriorityCard(
     item: DebtPriorityItem,
     onPay: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val l = item.liability
     val risk = RiskLevel.safeValueOf(l.riskLevel)
+    val status = LiabilityStatus.safeValueOf(l.status)
+    val isSettled = status == LiabilityStatus.SETTLED || l.remainingAmountMinor <= 0L
+    val scope = FinancialScope.safeValueOf(l.scope)
+    val statusColor = when {
+        isSettled -> ProfitGreen
+        item.isOverdue || status == LiabilityStatus.OVERDUE -> LossRed
+        status == LiabilityStatus.PARTIAL -> BrightGold
+        else -> ElectricBlue
+    }
+    val statusLabel = when {
+        isSettled -> LiabilityStatus.SETTLED.arabicLabel
+        item.isOverdue -> LiabilityStatus.OVERDUE.arabicLabel
+        else -> status.arabicLabel
+    }
+
     NeonGlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        accentColor = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else ElectricBlue,
-        cornerRadius = 16.dp
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("liability_card_${l.id}"),
+        accentColor = if (isSettled) ProfitGreen else if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else ElectricBlue,
+        cornerRadius = FinanceDimens.CardCornerRadius
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(FinanceDimens.CardInnerPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(l.title, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${l.creditorName} • ${LiabilityCategory.safeValueOf(l.category).arabicLabel} • ${FinancialScope.safeValueOf(l.scope).arabicLabel}",
+                        text = l.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = NeonTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${l.creditorName} • ${LiabilityCategory.safeValueOf(l.category).arabicLabel} • ${scope.arabicLabel}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = NeonTextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    color = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed.copy(alpha = 0.14f) else BrightGold.copy(alpha = 0.2f),
+                    color = statusColor.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.5f)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = if (item.isOverdue) "متأخر" else risk.arabicLabel,
-                        color = if (item.isOverdue || risk == RiskLevel.HIGH_LEGAL) LossRed else BrightGold,
+                        text = statusLabel,
+                        color = statusColor,
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("الأصلي: ${MoneyMath.formatMoney(l.originalAmountMinor, l.currency)}", style = MaterialTheme.typography.bodySmall)
-                Text("المدفوع: ${MoneyMath.formatMoney(l.paidAmountMinor, l.currency)}", style = MaterialTheme.typography.bodySmall, color = ProfitGreen)
-                Text("المتبقي: ${MoneyMath.formatMoney(l.remainingAmountMinor, l.currency)}", style = MaterialTheme.typography.labelLarge, color = LossRed)
+                Text(
+                    "الأصلي: ${MoneyMath.formatMoney(l.originalAmountMinor, l.currency)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NeonTextPrimary
+                )
+                Text(
+                    "المدفوع: ${MoneyMath.formatMoney(l.paidAmountMinor, l.currency)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ProfitGreen
+                )
+                Text(
+                    "المتبقي: ${MoneyMath.formatMoney(l.remainingAmountMinor, l.currency)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSettled) ProfitGreen else LossRed
+                )
             }
 
             Text(
-                "الاستحقاق: ${MoneyMath.formatDate(l.dueDateMillis)} • الأولوية (${item.priorityScore}): ${item.priorityReasonAr}",
+                text = "الاستحقاق: ${MoneyMath.formatDate(l.dueDateMillis)} • ${risk.arabicLabel} • ${item.priorityReasonAr}",
                 style = MaterialTheme.typography.bodySmall,
-                color = ElectricBlue
+                color = ElectricBlue,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             Row(
@@ -471,17 +694,39 @@ private fun LiabilityPriorityCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = onPay,
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-                    modifier = Modifier.testTag("pay_debt_btn_${l.id}")
-                ) {
-                    Icon(Icons.Default.Payments, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("سداد جزئي / كلي")
+                if (!isSettled) {
+                    Button(
+                        onClick = onPay,
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                        modifier = Modifier
+                            .height(42.dp)
+                            .testTag("pay_debt_btn_${l.id}")
+                    ) {
+                        Icon(Icons.Default.Payments, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("سداد جزئي / كلي")
+                    }
+                } else {
+                    Text(
+                        "مكتمل السداد",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ProfitGreen,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "حذف الالتزام", tint = LossRed)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_debt_btn_${l.id}")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = "تعديل الالتزام", tint = ElectricBlue)
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_debt_btn_${l.id}")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = "حذف الالتزام", tint = LossRed)
+                    }
                 }
             }
         }
@@ -668,27 +913,50 @@ fun AssetEditorDialog(
 
 @Composable
 fun LiabilityEditorDialog(
+    initial: LiabilityRecord? = null,
     onSave: (LiabilityRecord) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var creditor by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(LiabilityCategory.COMPANY_DEBT) }
-    var scope by remember { mutableStateOf(FinancialScope.COMPANY) }
-    var origText by remember { mutableStateOf("") }
-    var paidText by remember { mutableStateOf("0") }
-    var dueMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 7L * 86_400_000L) }
-    var schedule by remember { mutableStateOf(PaymentSchedule.ONE_TIME) }
-    var risk by remember { mutableStateOf(RiskLevel.MEDIUM) }
-    var negotiable by remember { mutableStateOf(true) }
-    var penaltyPctText by remember { mutableStateOf("0") }
-    var notes by remember { mutableStateOf("") }
+    var title by remember(initial) { mutableStateOf(initial?.title ?: "") }
+    var creditor by remember(initial) { mutableStateOf(initial?.creditorName ?: "") }
+    var category by remember(initial) {
+        mutableStateOf(LiabilityCategory.safeValueOf(initial?.category))
+    }
+    var scope by remember(initial) {
+        mutableStateOf(FinancialScope.safeValueOf(initial?.scope))
+    }
+    var origText by remember(initial) {
+        mutableStateOf(
+            initial?.let { MoneyMath.formatMoneyPlain(it.originalAmountMinor).replace(",", "") } ?: ""
+        )
+    }
+    var paidText by remember(initial) {
+        mutableStateOf(
+            initial?.let { MoneyMath.formatMoneyPlain(it.paidAmountMinor).replace(",", "") } ?: "0"
+        )
+    }
+    var dueMillis by remember(initial) {
+        mutableLongStateOf(initial?.dueDateMillis ?: (System.currentTimeMillis() + 7L * 86_400_000L))
+    }
+    var schedule by remember(initial) {
+        mutableStateOf(PaymentSchedule.safeValueOf(initial?.paymentSchedule))
+    }
+    var risk by remember(initial) {
+        mutableStateOf(RiskLevel.safeValueOf(initial?.riskLevel))
+    }
+    var negotiable by remember(initial) { mutableStateOf(initial?.negotiable ?: true) }
+    var penaltyPctText by remember(initial) {
+        mutableStateOf(
+            initial?.let { (it.penaltyRateBps / 100.0).let { pct -> if (pct == 0.0) "0" else pct.toString() } } ?: "0"
+        )
+    }
+    var notes by remember(initial) { mutableStateOf(initial?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
 
     ClearImeOnDispose()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تسجيل دين / التزام مالي") },
+        title = { Text(if (initial == null) "تسجيل دين / التزام مالي" else "تعديل الالتزام المالي") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -763,8 +1031,9 @@ fun LiabilityEditorDialog(
                     } else if (paid > orig) {
                         error = "المدفوع سابقاً لا يمكن أن يتجاوز المبلغ الأصلي"
                     } else {
+                        val base = initial ?: LiabilityRecord()
                         onSave(
-                            LiabilityRecord(
+                            base.copy(
                                 title = title.trim(),
                                 creditorName = creditor.trim(),
                                 category = category.name,
@@ -783,7 +1052,7 @@ fun LiabilityEditorDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
-            ) { Text("حفظ الالتزام") }
+            ) { Text(if (initial == null) "حفظ الالتزام" else "حفظ التعديلات") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     )

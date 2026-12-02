@@ -57,6 +57,7 @@ import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NeonTextPrimary
@@ -122,8 +123,11 @@ fun DashboardScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         // Scope Filter Chips
         item {
@@ -154,11 +158,11 @@ fun DashboardScreen(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = BrightGold,
-                    cornerRadius = 18.dp,
+                    cornerRadius = FinanceDimens.HeroCornerRadius,
                     containerColor = GoldContainer.copy(alpha = 0.86f)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -221,7 +225,7 @@ fun DashboardScreen(
                     onClick = onAddTransaction,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
                         .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
                         .testTag("dashboard_add_tx_btn"),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
@@ -235,7 +239,7 @@ fun DashboardScreen(
                     onClick = onOpenInitialInventory,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
                         .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 6.dp)
                         .testTag("dashboard_inventory_btn"),
                     border = BorderStroke(1.2.dp, ElectricBlue.copy(alpha = 0.72f)),
@@ -306,7 +310,7 @@ fun DashboardScreen(
                 accentColor = RoyalPurple
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
@@ -401,7 +405,7 @@ fun DashboardScreen(
                 accentColor = if (bundle.alerts.isNotEmpty()) LossRed else ElectricBlue
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -473,7 +477,7 @@ fun DashboardScreen(
                     onClick = onOpenCostControl,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
                         .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 6.dp),
                     border = BorderStroke(1.2.dp, ElectricBlue.copy(alpha = 0.72f)),
                     shape = RoundedCornerShape(14.dp)
@@ -486,7 +490,7 @@ fun DashboardScreen(
                     onClick = onOpenAiAssistant,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
                         .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color(0xFF070A14)),
                     shape = RoundedCornerShape(14.dp)

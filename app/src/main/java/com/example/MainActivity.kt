@@ -1,7 +1,9 @@
 package com.example
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
@@ -21,7 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -57,8 +59,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -106,7 +107,6 @@ import com.example.data.repository.FinancialRepository
 import com.example.data.sync.ConnectivityObserver
 import com.example.ui.auth.AuthScreen
 import androidx.compose.foundation.background
-import androidx.compose.material3.NavigationBarItemDefaults
 import com.example.ui.components.CrispCompanyLogo
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonIconBadge
@@ -130,8 +130,10 @@ import com.example.ui.screens.TransactionsScreen
 import com.example.ui.screens.TreasuryAccountsScreen
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NationalLogisticsTheme
+import com.example.ui.theme.NeonBackground
 import com.example.ui.theme.NeonOutline
 import com.example.ui.theme.NeonSurface
 import com.example.ui.theme.NeonTextPrimary
@@ -177,7 +179,16 @@ private object AppRoutes {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.navigationBarDividerColor = android.graphics.Color.TRANSPARENT
+        }
         runCatching { configureAppCheck(this, intent) }
 
         setContent {
@@ -309,10 +320,20 @@ private fun AuthenticatedFinanceApp(
 
     fun navigateTop(route: String) {
         clearImeFocus()
+        if (route == AppRoutes.DASHBOARD) {
+            val popped = navController.popBackStack(AppRoutes.DASHBOARD, inclusive = false)
+            if (!popped) {
+                navController.navigate(AppRoutes.DASHBOARD) {
+                    popUpTo(navController.graph.id) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            return
+        }
         navController.navigate(route) {
-            popUpTo(AppRoutes.DASHBOARD) { saveState = true }
+            popUpTo(AppRoutes.DASHBOARD) { saveState = false }
             launchSingleTop = true
-            restoreState = true
+            restoreState = false
         }
     }
 
@@ -379,6 +400,7 @@ private fun AuthenticatedFinanceApp(
 
             Scaffold(
                 modifier = Modifier.weight(1f),
+                containerColor = NeonBackground,
                 contentWindowInsets = WindowInsets.statusBars,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
@@ -509,53 +531,81 @@ private fun AuthenticatedFinanceApp(
                 },
                 bottomBar = {
                     if (!useRail) {
-                        Column(
-                            modifier = Modifier.neonOutwardPop(RoyalPurple, cornerRadius = 0.dp, elevation = 12.dp)
+                        Surface(
+                            color = NeonSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neonOutwardPop(RoyalPurple, cornerRadius = 0.dp, elevation = 10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.5.dp)
-                                    .background(
-                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                            listOf(ElectricBlue.copy(alpha = 0.7f), RoyalPurple.copy(alpha = 0.85f), ElectricBlue.copy(alpha = 0.7f))
+                            Column(modifier = Modifier.navigationBarsPadding()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.5.dp)
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                listOf(ElectricBlue.copy(alpha = 0.7f), RoyalPurple.copy(alpha = 0.85f), ElectricBlue.copy(alpha = 0.7f))
+                                            )
                                         )
-                                    )
-                            )
-                            NavigationBar(
-                                containerColor = NeonSurface,
-                                tonalElevation = 0.dp,
-                                windowInsets = WindowInsets.navigationBars
-                            ) {
-                                TopDestination.entries.forEach { dest ->
-                                    val selected = when (dest) {
-                                        TopDestination.DASHBOARD -> currentRoute == AppRoutes.DASHBOARD
-                                        TopDestination.TRANSACTIONS -> currentRoute.startsWith("transactions")
-                                        TopDestination.DEBTS -> currentRoute.startsWith("debts")
-                                        TopDestination.COST_CONTROL -> currentRoute == AppRoutes.COST_CONTROL
-                                        TopDestination.SECTIONS -> currentRoute == AppRoutes.SECTIONS || !isTopLevel
-                                    }
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = {
-                                            val target = when (dest) {
-                                                TopDestination.TRANSACTIONS -> AppRoutes.transactions(false)
-                                                TopDestination.DEBTS -> AppRoutes.debts(0)
-                                                else -> dest.baseRoute
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(FinanceDimens.BottomNavHeight)
+                                        .padding(horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TopDestination.entries.forEach { dest ->
+                                        val selected = when (dest) {
+                                            TopDestination.DASHBOARD -> currentRoute == AppRoutes.DASHBOARD
+                                            TopDestination.TRANSACTIONS -> currentRoute.startsWith("transactions")
+                                            TopDestination.DEBTS -> currentRoute.startsWith("debts")
+                                            TopDestination.COST_CONTROL -> currentRoute == AppRoutes.COST_CONTROL
+                                            TopDestination.SECTIONS -> currentRoute == AppRoutes.SECTIONS || !isTopLevel
+                                        }
+                                        val target = when (dest) {
+                                            TopDestination.TRANSACTIONS -> AppRoutes.transactions(false)
+                                            TopDestination.DEBTS -> AppRoutes.debts(0)
+                                            else -> dest.baseRoute
+                                        }
+                                        Surface(
+                                            onClick = { navigateTop(target) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (selected) RoyalPurple.copy(alpha = 0.24f) else Color.Transparent,
+                                            border = if (selected) BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.45f)) else null,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(58.dp)
+                                                .minimumInteractiveComponentSize()
+                                                .padding(horizontal = 2.dp)
+                                                .testTag("nav_${dest.baseRoute}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(vertical = 5.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = dest.icon,
+                                                    contentDescription = dest.titleAr,
+                                                    tint = if (selected) ElectricBlue else NeonTextSecondary,
+                                                    modifier = Modifier.size(FinanceDimens.BottomNavIconSize)
+                                                )
+                                                Spacer(modifier = Modifier.height(FinanceDimens.BottomNavIconLabelGap))
+                                                Text(
+                                                    text = dest.titleAr,
+                                                    fontSize = FinanceDimens.BottomNavLabelSize,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) ElectricBlue else NeonTextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            navigateTop(target)
-                                        },
-                                        icon = { Icon(dest.icon, contentDescription = dest.titleAr) },
-                                        label = { Text(dest.titleAr, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = ElectricBlue,
-                                            selectedTextColor = ElectricBlue,
-                                            indicatorColor = RoyalPurple.copy(alpha = 0.28f),
-                                            unselectedIconColor = NeonTextSecondary,
-                                            unselectedTextColor = NeonTextSecondary
-                                        ),
-                                        modifier = Modifier.testTag("nav_${dest.baseRoute}")
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -610,15 +660,17 @@ private fun AuthenticatedFinanceApp(
                                 popExitTransition = { fadeOut(animationSpec = tween(0)) }
                             ) {
                                 composable(AppRoutes.DASHBOARD) {
-                                    DashboardScreen(
-                                        bundle = state.data,
-                                        onOpenInitialInventory = { showInitialInventoryDialog = true },
-                                        onAddTransaction = { navController.navigate(AppRoutes.transactions(openAdd = true)) },
-                                        onOpenDebts = { navController.navigate(AppRoutes.debts(tab = 0)) },
-                                        onOpenAiAssistant = { navController.navigate(AppRoutes.AI_ASSISTANT) },
-                                        onOpenAlerts = { navController.navigate(AppRoutes.ALERTS) },
-                                        onOpenCostControl = { navController.navigate(AppRoutes.COST_CONTROL) }
-                                    )
+                                    Box(modifier = Modifier.fillMaxSize().testTag("screen_dashboard")) {
+                                        DashboardScreen(
+                                            bundle = state.data,
+                                            onOpenInitialInventory = { showInitialInventoryDialog = true },
+                                            onAddTransaction = { navController.navigate(AppRoutes.transactions(openAdd = true)) },
+                                            onOpenDebts = { navController.navigate(AppRoutes.debts(tab = 0)) },
+                                            onOpenAiAssistant = { navController.navigate(AppRoutes.AI_ASSISTANT) },
+                                            onOpenAlerts = { navController.navigate(AppRoutes.ALERTS) },
+                                            onOpenCostControl = { navController.navigate(AppRoutes.COST_CONTROL) }
+                                        )
+                                    }
                                 }
 
                                 composable(
@@ -629,11 +681,13 @@ private fun AuthenticatedFinanceApp(
                                     })
                                 ) { entry ->
                                     val openAdd = entry.arguments?.getBoolean("openAdd") ?: false
-                                    TransactionsScreen(
-                                        bundle = state.data,
-                                        viewModel = viewModel,
-                                        openEditorInitially = openAdd
-                                    )
+                                    Box(modifier = Modifier.fillMaxSize().testTag("screen_transactions")) {
+                                        TransactionsScreen(
+                                            bundle = state.data,
+                                            viewModel = viewModel,
+                                            openEditorInitially = openAdd
+                                        )
+                                    }
                                 }
 
                                 composable(
@@ -644,28 +698,34 @@ private fun AuthenticatedFinanceApp(
                                     })
                                 ) { entry ->
                                     val tab = entry.arguments?.getInt("tab") ?: 0
-                                    DebtsAndRestructuringScreen(
-                                        bundle = state.data,
-                                        viewModel = viewModel,
-                                        initialTab = tab
-                                    )
+                                    Box(modifier = Modifier.fillMaxSize().testTag("screen_debts")) {
+                                        DebtsAndRestructuringScreen(
+                                            bundle = state.data,
+                                            viewModel = viewModel,
+                                            initialTab = tab
+                                        )
+                                    }
                                 }
 
                                 composable(AppRoutes.COST_CONTROL) {
-                                    CostControlProScreen(
-                                        bundle = state.data,
-                                        viewModel = viewModel
-                                    )
+                                    Box(modifier = Modifier.fillMaxSize().testTag("screen_cost_control")) {
+                                        CostControlProScreen(
+                                            bundle = state.data,
+                                            viewModel = viewModel
+                                        )
+                                    }
                                 }
 
                                 composable(AppRoutes.SECTIONS) {
-                                    AllSectionsHubScreen(
-                                        bundle = state.data,
-                                        onNavigate = { route ->
-                                            navController.navigate(route) { launchSingleTop = true }
-                                        },
-                                        onOpenInitialInventory = { showInitialInventoryDialog = true }
-                                    )
+                                    Box(modifier = Modifier.fillMaxSize().testTag("screen_sections")) {
+                                        AllSectionsHubScreen(
+                                            bundle = state.data,
+                                            onNavigate = { route ->
+                                                navController.navigate(route) { launchSingleTop = true }
+                                            },
+                                            onOpenInitialInventory = { showInitialInventoryDialog = true }
+                                        )
+                                    }
                                 }
 
                                 composable(AppRoutes.PERSONAL) {
@@ -834,11 +894,11 @@ private fun AllSectionsHubScreen(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
+        columns = GridCells.Adaptive(minSize = 152.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = FinanceDimens.ScreenHorizontalPadding, vertical = FinanceDimens.ScreenVerticalPadding),
+        horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         items(sections, key = { it.route }) { item ->
             NeonGlassCard(
@@ -846,18 +906,19 @@ private fun AllSectionsHubScreen(
                     .fillMaxWidth()
                     .testTag("hub_${item.route}"),
                 accentColor = item.tint,
-                cornerRadius = 18.dp,
+                cornerRadius = FinanceDimens.CardCornerRadius,
                 onClick = { onNavigate(item.route) }
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     NeonIconBadge(
                         icon = item.icon,
                         tint = item.tint,
-                        size = 42.dp,
-                        iconSize = 22.dp
+                        size = FinanceDimens.CardIconContainerSize,
+                        iconSize = FinanceDimens.CardIconSize,
+                        cornerRadius = FinanceDimens.CardIconCornerRadius
                     )
                     Text(
                         text = item.title,
@@ -883,18 +944,19 @@ private fun AllSectionsHubScreen(
                     .fillMaxWidth()
                     .testTag("hub_initial_inventory"),
                 accentColor = BrightGold,
-                cornerRadius = 18.dp,
+                cornerRadius = FinanceDimens.CardCornerRadius,
                 onClick = onOpenInitialInventory
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     NeonIconBadge(
                         icon = Icons.Default.AccountBalance,
                         tint = BrightGold,
-                        size = 42.dp,
-                        iconSize = 22.dp
+                        size = FinanceDimens.CardIconContainerSize,
+                        iconSize = FinanceDimens.CardIconSize,
+                        cornerRadius = FinanceDimens.CardIconCornerRadius
                     )
                     Text(
                         text = "معالج الجرد الأولي",
