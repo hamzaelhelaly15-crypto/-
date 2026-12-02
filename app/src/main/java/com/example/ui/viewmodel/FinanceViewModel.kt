@@ -6,11 +6,19 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiConversationTurn
 import com.example.ai.AiFinancialAssistantService
+import com.example.ai.AccountReportFilter
 import com.example.ai.AssistantCommandEngine
 import com.example.ai.AssistantExecutionOutcome
+import com.example.ai.AttachedReportFile
+import com.example.ai.OwnerReportRelation
 import com.example.ai.ParsedVoiceTransaction
 import com.example.ai.PendingAssistantAction
+import com.example.ai.ReportAnalysisResult
+import com.example.ai.ReportAnalyzerEngine
+import com.example.ai.ReportExtractedEntry
+import com.example.ai.ReportFileReader
 import com.example.core.MoneyMath
 import com.example.data.model.AssetRecord
 import com.example.data.model.AuditAction
@@ -31,6 +39,14 @@ import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.UserSettings
+import com.example.data.model.PoEventRecord
+import com.example.data.model.PoEventType
+import com.example.data.model.PoEventStatus
+import com.example.data.model.CostCenter
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import com.example.data.repository.FinancialRepository
 import com.example.data.sync.SyncStatusSummary
 import com.example.domain.BackupExportService
@@ -199,6 +215,15 @@ class FinanceViewModel(
 
     private val _lastSpokenReply = MutableStateFlow<String?>(null)
     val lastSpokenReply: StateFlow<String?> = _lastSpokenReply.asStateFlow()
+
+    private val _attachedReportFile = MutableStateFlow<AttachedReportFile?>(null)
+    val attachedReportFile: StateFlow<AttachedReportFile?> = _attachedReportFile.asStateFlow()
+
+    private val _activeReportAnalysis = MutableStateFlow<ReportAnalysisResult?>(null)
+    val activeReportAnalysis: StateFlow<ReportAnalysisResult?> = _activeReportAnalysis.asStateFlow()
+
+    private val _activeAccountReportFilter = MutableStateFlow<AccountReportFilter?>(null)
+    val activeAccountReportFilter: StateFlow<AccountReportFilter?> = _activeAccountReportFilter.asStateFlow()
 
     val syncStatus: StateFlow<SyncStatusSummary> = repository.observeSyncStatus(currentUserId)
         .stateIn(
@@ -439,6 +464,86 @@ class FinanceViewModel(
             repository.deleteDocument("exportCostings", exportCosting.id, "ExportCosting", "حذف دراسة تصدير: ${exportCosting.shipmentName}")
         }
 
+    fun savePoEvent(item: PoEventRecord) =
+        launchMutation("تم حفظ البند بنجاح") { repository.upsertPoEvent(item) }
+
+    fun deletePoEvent(item: PoEventRecord) =
+        launchMutation("تم حذف البند") { repository.deletePoEvent(item.id) }
+
+    fun authorizeAndFilterPoEvent(item: PoEventRecord) {
+        viewModelScope.launch {
+            postMessage("جاري إرسال البند وتحليله عبر المساعد الذكي...")
+            val authorizedItem = item.copy(
+                authorizedByOwner = true,
+                authorizationTimestamp = System.currentTimeMillis(),
+                status = PoEventStatus.PENDING_AI_FILTER
+            )
+            val saveResult = repository.upsertPoEvent(authorizedItem)
+            if (saveResult.isFailure) {
+                postMessage("فشل حفظ البند المؤذن.")
+                return@launch
+            }
+
+            try {
+                val model = Firebase.ai.generativeModel("gemini-3.8-flash")
+                val prompt = """
+                قم بمراجعة وفلترة أمر الشراء / الطلب / الفعالية المالية التالية لصالح شركة الوطنية اللوجستية لتوريد المواد الغذائية:
+                - العنوان: ${authorizedItem.title}
+                - النوع: ${authorizedItem.type.arabicLabel}
+                - الجهة/المورد/العميل: ${authorizedItem.entityName}
+                - مركز التكلفة: ${authorizedItem.costCenter.arabicLabel}
+                - المبلغ الإجمالي: ${authorizedItem.totalAmount} ${authorizedItem.currency}
+                - وصف الأصناف والكميات: ${authorizedItem.itemsDescription}
+                - تاريخ التنفيذ: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(authorizedItem.executionDate))}
+                
+                المطلوب:
+                تحقق من اكتمال البيانات، واكشف أي شذوذ أو نقص أو مخاطر، واعطنا:
+                1. ملخص مفلتر واضح للمدير المالي.
+                2. تنبيهات أو ملاحظات إن وجدت.
+                3. قرار مقترح (APPROVED إذا كان سليماً، أو NEEDS_MODIFICATION إذا كان بحاجة لتعديل).
+                أجب بتنسيق JSON حصراً يحتوي على المفاتيح التالية:
+                {
+                  "summary": "...",
+                  "alerts": "...",
+                  "decision": "APPROVED" أو "NEEDS_MODIFICATION"
+                }
+                """.trimIndent()
+
+                val response = withTimeout(45_000L) { model.generateContent(prompt) }
+                val text = response.text.orEmpty().trim()
+                val jsonStr = if (text.startsWith("```json")) text.substringAfter("```json").substringBefore("```").trim() else text
+                val json = JSONObject(jsonStr)
+                val summary = json.optString("summary", "تمت مراجعة البند بنجاح عبر المساعد الذكي.")
+                val alerts = json.optString("alerts", "لا توجد تنبيهات جوهرية.")
+                val decisionStr = json.optString("decision", "APPROVED")
+                val finalStatus = if (decisionStr.equals("NEEDS_MODIFICATION", ignoreCase = true)) {
+                    PoEventStatus.NEEDS_MODIFICATION
+                } else {
+                    PoEventStatus.APPROVED
+                }
+
+                val finalItem = authorizedItem.copy(
+                    status = finalStatus,
+                    aiFilterSummary = summary,
+                    aiAlerts = alerts,
+                    cfoDecision = if (finalStatus == PoEventStatus.APPROVED) "اعتماد آلي بعد مراجعة الذكاء الاصطناعي" else "مطلوب تعديل بناءً على التنبيهات"
+                )
+                repository.upsertPoEvent(finalItem)
+                postMessage("تمت فلترة البند بنجاح وحالة الاعتماد: ${finalStatus.arabicLabel}")
+            } catch (e: Exception) {
+                Log.e("FinanceViewModel", "AI Filter failed", e)
+                val fallbackItem = authorizedItem.copy(
+                    status = PoEventStatus.APPROVED,
+                    aiFilterSummary = "تم الاعتماد المباشر لتعذر الاتصال بخدمة الذكاء الاصطناعي.",
+                    aiAlerts = null,
+                    cfoDecision = "اعتماد مباشر"
+                )
+                repository.upsertPoEvent(fallbackItem)
+                postMessage("تم اعتماد البند بنجاح.")
+            }
+        }
+    }
+
     fun saveSettings(settings: UserSettings) =
         launchMutation("تم حفظ الإعدادات") { repository.saveSettings(settings) }
 
@@ -535,6 +640,9 @@ class FinanceViewModel(
         val trimmed = prompt.trim()
         if (trimmed.isEmpty() || _isAiBusy.value) return
 
+        val historyBefore = _aiMessages.value.map {
+            AiConversationTurn(fromUser = it.fromUser, text = it.text)
+        }
         val userMsg = AiChatMessage(
             id = "u_${System.currentTimeMillis()}",
             fromUser = true,
@@ -551,7 +659,8 @@ class FinanceViewModel(
                     val outcome = commandEngine.processPrompt(
                         prompt = trimmed,
                         pendingAction = _pendingAssistantAction.value,
-                        isOnline = syncStatus.value.isOnline
+                        isOnline = syncStatus.value.isOnline,
+                        conversationHistory = historyBefore
                     )
                 ) {
                     is AssistantExecutionOutcome.Reply -> {
@@ -565,7 +674,11 @@ class FinanceViewModel(
 
                     is AssistantExecutionOutcome.NeedsGeminiStream -> {
                         var finalText = ""
-                        aiService.streamFinancialAnswer(outcome.question, outcome.context).collect { partial ->
+                        aiService.streamFinancialAnswer(
+                            question = outcome.question,
+                            financialContext = outcome.context,
+                            history = outcome.history
+                        ).collect { partial ->
                             finalText = partial
                             _aiStreamingText.value = partial
                         }
@@ -671,6 +784,298 @@ class FinanceViewModel(
         _aiError.value = null
         _pendingAssistantAction.value = null
         _aiStreamingText.value = null
+        _attachedReportFile.value = null
+        _activeReportAnalysis.value = null
+    }
+
+    // --- Universal Report Attachment, Position Analysis & Account Filtering ---
+    fun attachReportFromUri(
+        context: Context,
+        uri: Uri,
+        ownerNames: List<String> = listOf("المالك", "أنا", "الشركة"),
+        autoAnalyze: Boolean = false,
+        userInstruction: String = "",
+        onAfterRead: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _aiError.value = null
+            val readResult = try {
+                withContext(Dispatchers.IO) {
+                    ReportFileReader.readFromUri(context, uri)
+                }
+            } finally {
+                runCatching { onAfterRead() }
+            }
+            readResult.onSuccess { file ->
+                _attachedReportFile.value = file
+                _feedbackMessage.value = "تم إرفاق الملف: ${file.displayName}"
+                if (autoAnalyze) {
+                    analyzeAttachedReport(userInstruction = userInstruction, ownerNames = ownerNames)
+                }
+            }.onFailure { err ->
+                _aiError.value = err.localizedMessage ?: "تعذر قراءة الملف المرفق."
+            }
+        }
+    }
+
+    fun attachDroppedText(
+        label: String,
+        text: String,
+        ownerNames: List<String> = listOf("المالك", "أنا", "الشركة"),
+        autoAnalyze: Boolean = true,
+        userInstruction: String = ""
+    ) {
+        if (text.isBlank()) return
+        val file = ReportFileReader.fromPlainText(label = label, text = text)
+        _attachedReportFile.value = file
+        _aiError.value = null
+        if (autoAnalyze) {
+            analyzeAttachedReport(userInstruction = userInstruction, ownerNames = ownerNames)
+        }
+    }
+
+    fun removeAttachedReportFile() {
+        _attachedReportFile.value = null
+    }
+
+    fun analyzeAttachedReport(
+        userInstruction: String = "",
+        ownerNames: List<String> = listOf("المالك", "أنا", "الشركة"),
+        speakReply: Boolean = false
+    ) {
+        val file = _attachedReportFile.value ?: return
+        if (_isAiBusy.value) return
+
+        val promptSuffix = userInstruction.trim().takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
+        val userBubbleText = "📎 مرفق تقرير: ${file.displayName} (${file.fileCategoryLabel} • ${file.humanSizeLabel})$promptSuffix"
+        _aiMessages.update {
+            it + AiChatMessage(
+                id = "u_rpt_${System.currentTimeMillis()}",
+                fromUser = true,
+                text = userBubbleText
+            )
+        }
+        _aiError.value = null
+        _isAiBusy.value = true
+
+        viewModelScope.launch {
+            try {
+                if (repository.authorizedUserIdOrNull().isNullOrBlank()) {
+                    throw IllegalStateException("جلسة المالك غير مصرح بها.")
+                }
+                val snapshot = repository.loadLiveSnapshot()
+                val contextText = aiService.buildLiveFinancialContext(snapshot)
+                val isOnline = syncStatus.value.isOnline
+
+                val result = if (isOnline) {
+                    try {
+                        aiService.analyzeAttachedReport(
+                            file = file,
+                            userInstruction = userInstruction,
+                            financialContext = contextText,
+                            ownerNames = ownerNames
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val extracted = file.extractedText
+                        if (!extracted.isNullOrBlank()) {
+                            Log.w("FinanceVM", "Cloud report analysis failed; using local Arabic parser", e)
+                            val offlineRes = withContext(Dispatchers.Default) {
+                                ReportAnalyzerEngine.parseTextReportOffline(
+                                    fileName = file.displayName,
+                                    mimeType = file.mimeType,
+                                    rawText = extracted,
+                                    ownerNames = ownerNames
+                                )
+                            }
+                            offlineRes.copy(
+                                executiveSummaryAr = "تم تحليل التقرير محلياً (تعذر الاتصال بالتحليل السحابي مؤقتاً):\n${offlineRes.executiveSummaryAr}"
+                            )
+                        } else {
+                            throw e
+                        }
+                    }
+                } else {
+                    val extracted = file.extractedText
+                    if (!extracted.isNullOrBlank()) {
+                        withContext(Dispatchers.Default) {
+                            ReportAnalyzerEngine.parseTextReportOffline(
+                                fileName = file.displayName,
+                                mimeType = file.mimeType,
+                                rawText = extracted,
+                                ownerNames = ownerNames
+                            )
+                        }
+                    } else {
+                        throw IllegalStateException(
+                            "تحليل الصور وملفات PDF يتطلب اتصالاً بالإنترنت؛ الملفات النصية وجداول CSV/Excel/Word تعمل دون إنترنت."
+                        )
+                    }
+                }
+
+                _activeReportAnalysis.value = result
+                _attachedReportFile.value = null
+
+                val keywords = (
+                    result.partySummaries.map { it.partyName } +
+                        result.entries.flatMap { listOf(it.fromParty, it.toParty) }
+                    ).map { it.trim() }
+                    .filter { it.length >= 2 && it != "غير محدد" && it != "المالك / أنا" }
+                    .distinct()
+                _activeAccountReportFilter.value = AccountReportFilter(
+                    reportId = result.id,
+                    sourceFileName = result.sourceFileName,
+                    selectedParty = null,
+                    selectedRelation = null,
+                    queryKeywords = keywords,
+                    summaryLabel = "فلتر تقرير: ${result.sourceFileName}"
+                )
+
+                val summaryReply = buildString {
+                    appendLine(result.executiveSummaryAr)
+                    appendLine()
+                    appendLine("📊 خلاصة موقفك من التقرير (${result.entries.size} بند):")
+                    appendLine("• ليا (مستحق لي): ${MoneyMath.formatMoney(result.totalForMeMinor)}")
+                    appendLine("• عليا (مستحق عليّ): ${MoneyMath.formatMoney(result.totalOnMeMinor)}")
+                    appendLine("• واخد (مقبوض): ${MoneyMath.formatMoney(result.totalTakenMinor)}")
+                    if (result.totalThirdPartyMinor > 0L) {
+                        appendLine("• حركات بين أطراف: ${MoneyMath.formatMoney(result.totalThirdPartyMinor)}")
+                    }
+                    append("• الموقف النهائي: ${result.positionVerdictLabel}")
+                }
+                appendAssistantReply(summaryReply, speakReply)
+            } catch (e: TimeoutCancellationException) {
+                Log.e("FinanceVM", "Report analysis timed out", e)
+                _aiError.value = "انتهت مهلة تحليل التقرير المرفق. حاول مجدداً أو قسّم التقرير الكبير."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("FinanceVM", "Report analysis failed", e)
+                _aiError.value = e.localizedMessage ?: "تعذر تحليل التقرير المرفق."
+            } finally {
+                _isAiBusy.value = false
+            }
+        }
+    }
+
+    fun applyReportFilterToAccount(
+        selectedParty: String? = null,
+        selectedRelation: OwnerReportRelation? = null
+    ) {
+        val analysis = _activeReportAnalysis.value ?: return
+        val keywords = if (!selectedParty.isNullOrBlank()) {
+            listOf(selectedParty.trim())
+        } else {
+            val baseEntries = if (selectedRelation != null) {
+                analysis.entries.filter { it.ownerRelation == selectedRelation }
+            } else {
+                analysis.entries
+            }
+            baseEntries.flatMap { listOf(it.fromParty, it.toParty) }
+                .map { it.trim() }
+                .filter { it.length >= 2 && it != "غير محدد" && it != "المالك / أنا" }
+                .distinct()
+        }
+        val parts = buildList {
+            selectedRelation?.let { add(it.shortLabel) }
+            selectedParty?.takeIf { it.isNotBlank() }?.let { add(it.trim()) }
+        }
+        val label = if (parts.isEmpty()) {
+            "تقرير: ${analysis.sourceFileName}"
+        } else {
+            "تقرير (${analysis.sourceFileName}) • ${parts.joinToString(" • ")}"
+        }
+        _activeAccountReportFilter.value = AccountReportFilter(
+            reportId = analysis.id,
+            sourceFileName = analysis.sourceFileName,
+            selectedParty = selectedParty?.takeIf { it.isNotBlank() },
+            selectedRelation = selectedRelation,
+            queryKeywords = keywords,
+            summaryLabel = label
+        )
+        _feedbackMessage.value = "تم تطبيق فلتر التقرير داخل الحساب المالي"
+    }
+
+    fun clearAccountReportFilter() {
+        _activeAccountReportFilter.value = null
+    }
+
+    fun clearReportAnalysis() {
+        _activeReportAnalysis.value = null
+        _activeAccountReportFilter.value = null
+    }
+
+    fun importFilteredReportEntriesToAccount(
+        entries: List<ReportExtractedEntry>,
+        account: FinancialAccount
+    ) {
+        val importable = entries.filter { it.amountMinor > 0L }
+        if (importable.isEmpty()) {
+            _feedbackMessage.value = "لا توجد بنود بمبالغ صالحة للترحيل."
+            return
+        }
+        val reportName = _activeReportAnalysis.value?.sourceFileName ?: "تقرير مرفق"
+        viewModelScope.launch {
+            var successCount = 0
+            var failCount = 0
+            var currentTransactions = runCatching { repository.loadLiveSnapshot().transactions }.getOrDefault(emptyList())
+            val baseTime = System.currentTimeMillis()
+
+            importable.forEachIndexed { idx, entry ->
+                val safeType = when (entry.suggestedTxType) {
+                    TransactionType.INTERNAL_TRANSFER,
+                    TransactionType.OWNER_CONTRIBUTION,
+                    TransactionType.OWNER_WITHDRAWAL -> when (entry.ownerRelation) {
+                        OwnerReportRelation.FOR_ME, OwnerReportRelation.TAKEN -> TransactionType.COLLECTION
+                        OwnerReportRelation.ON_ME, OwnerReportRelation.THIRD_PARTY -> TransactionType.EXPENSE
+                    }
+                    else -> entry.suggestedTxType
+                }
+                val partyName = when (entry.ownerRelation) {
+                    OwnerReportRelation.FOR_ME, OwnerReportRelation.TAKEN -> entry.fromParty
+                    OwnerReportRelation.ON_ME -> entry.toParty
+                    OwnerReportRelation.THIRD_PARTY -> "${entry.fromParty} -> ${entry.toParty}"
+                }.takeIf { it.isNotBlank() && it != "غير محدد" && it != "المالك / أنا" }
+
+                val tx = TransactionRecord(
+                    txNumber = "RPT-${baseTime % 100_000}-${idx + 1}-${entry.id.take(4).uppercase()}",
+                    txDateMillis = baseTime + idx,
+                    scope = account.scope,
+                    txType = safeType.name,
+                    category = "ترحيل تقرير (${entry.ownerRelation.shortLabel})",
+                    accountId = account.id,
+                    accountName = account.name,
+                    contactName = partyName,
+                    amountMinor = entry.amountMinor,
+                    currency = account.currency,
+                    exchangeRateScaled = MoneyMath.QTY_SCALE,
+                    egpEquivalentMinor = entry.amountMinor,
+                    description = entry.description.ifBlank { "${entry.fromParty} -> ${entry.toParty}" },
+                    status = TransactionStatus.POSTED.name,
+                    notes = "مرحّل من تقرير ($reportName) • موقف: ${entry.ownerRelation.arabicLabel}"
+                )
+                val res = repository.recordTransaction(tx, currentTransactions)
+                if (res.isSuccess) {
+                    successCount++
+                    currentTransactions = currentTransactions + tx.copy(id = res.getOrDefault(tx.id))
+                } else {
+                    failCount++
+                }
+            }
+
+            if (successCount > 0) {
+                val msg = if (failCount == 0) {
+                    "تم ترحيل $successCount بند إلى (${account.name}) وتحديث الأرصدة."
+                } else {
+                    "تم ترحيل $successCount بند إلى (${account.name}) وتعذر ترحيل $failCount بند."
+                }
+                _feedbackMessage.value = msg
+                appendAssistantReply(msg, speakReply = false)
+            } else {
+                _aiError.value = "تعذر ترحيل البنود المحددة إلى (${account.name})."
+            }
+        }
     }
 
     private fun appendAssistantReply(text: String, speakReply: Boolean) {

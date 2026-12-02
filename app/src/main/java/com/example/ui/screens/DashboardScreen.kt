@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -163,14 +164,19 @@ fun DashboardScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Inventory2, contentDescription = null, tint = BrightGold)
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                Icons.Default.Inventory2,
+                                contentDescription = null,
+                                tint = BrightGold,
+                                modifier = Modifier.size(FinanceDimens.CardIconSize)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "ابدأ من الصفر: الجرد المالي الأولي",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = BrightGold
                             )
                         }
@@ -182,11 +188,11 @@ fun DashboardScreen(
                         Button(
                             onClick = onOpenInitialInventory,
                             modifier = Modifier
-                                .height(48.dp)
-                                .neonOutwardPop(RoyalPurple, cornerRadius = 12.dp, elevation = 8.dp)
+                                .height(FinanceDimens.PrimaryActionButtonSize)
+                                .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                                 .testTag("start_initial_inventory_btn"),
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(10.dp)
                         ) {
                             Text("بدء الجرد المالي الأولي")
                         }
@@ -219,20 +225,20 @@ fun DashboardScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
             ) {
                 Button(
                     onClick = onAddTransaction,
                     modifier = Modifier
                         .weight(1f)
                         .height(FinanceDimens.PrimaryActionButtonSize)
-                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                         .testTag("dashboard_add_tx_btn"),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("قيد / معاملة", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
@@ -240,13 +246,13 @@ fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(FinanceDimens.PrimaryActionButtonSize)
-                        .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 6.dp)
+                        .neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 4.dp)
                         .testTag("dashboard_inventory_btn"),
-                    border = BorderStroke(1.2.dp, ElectricBlue.copy(alpha = 0.72f)),
-                    shape = RoundedCornerShape(14.dp)
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.72f)),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.Inventory2, contentDescription = null, tint = ElectricBlue)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.Inventory2, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("جرد مالي", color = NeonTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -256,7 +262,7 @@ fun DashboardScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
             ) {
                 FinancialKpiCard(
                     title = "إجمالي الأصول",
@@ -282,7 +288,7 @@ fun DashboardScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
             ) {
                 FinancialKpiCard(
                     title = "الإيرادات التشغيلية",
@@ -307,30 +313,31 @@ fun DashboardScreen(
         item {
             NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                accentColor = RoyalPurple
+                accentColor = RoyalPurple,
+                cornerRadius = FinanceDimens.CardCornerRadius
             ) {
                 Column(
                     modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "فصل الذمتين: الشخصي مقابل الشركة",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = NeonTextPrimary
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
                     ) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.45f)),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Person, contentDescription = null, tint = RoyalPurple)
+                                    Icon(Icons.Default.Person, contentDescription = null, tint = RoyalPurple, modifier = Modifier.size(FinanceDimens.CardIconSize))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("الشخصي", style = MaterialTheme.typography.labelLarge, color = NeonTextPrimary, maxLines = 1)
                                 }
@@ -352,13 +359,13 @@ fun DashboardScreen(
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.45f)),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Business, contentDescription = null, tint = ElectricBlue)
+                                    Icon(Icons.Default.Business, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(FinanceDimens.CardIconSize))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("الشركة", style = MaterialTheme.typography.labelLarge, color = NeonTextPrimary, maxLines = 1)
                                 }
@@ -402,11 +409,12 @@ fun DashboardScreen(
         item {
             NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                accentColor = if (bundle.alerts.isNotEmpty()) LossRed else ElectricBlue
+                accentColor = if (bundle.alerts.isNotEmpty()) LossRed else ElectricBlue,
+                cornerRadius = FinanceDimens.CardCornerRadius
             ) {
                 Column(
                     modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -414,18 +422,18 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = RoyalPurple)
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = RoyalPurple, modifier = Modifier.size(FinanceDimens.CardIconSize))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "التنبيهات المالية (${bundle.alerts.size})",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = NeonTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        OutlinedButton(onClick = onOpenAlerts) {
-                            Text("عرض الكل")
+                        OutlinedButton(onClick = onOpenAlerts, modifier = Modifier.height(34.dp), shape = RoundedCornerShape(9.dp)) {
+                            Text("عرض الكل", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     if (bundle.alerts.isEmpty()) {
@@ -442,19 +450,20 @@ fun DashboardScreen(
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         Icons.Default.Warning,
                                         contentDescription = null,
-                                        tint = if (alert.severity == AlertSeverity.CRITICAL) LossRed else BrightGold
+                                        tint = if (alert.severity == AlertSeverity.CRITICAL) LossRed else BrightGold,
+                                        modifier = Modifier.size(FinanceDimens.CardIconSize)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Column {
                                         Text(alert.titleAr, style = MaterialTheme.typography.labelLarge, color = NeonTextPrimary)
                                         Text(alert.messageAr, style = MaterialTheme.typography.bodySmall, color = NeonTextSecondary)
@@ -471,19 +480,19 @@ fun DashboardScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
             ) {
                 OutlinedButton(
                     onClick = onOpenCostControl,
                     modifier = Modifier
                         .weight(1f)
                         .height(FinanceDimens.PrimaryActionButtonSize)
-                        .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 6.dp),
-                    border = BorderStroke(1.2.dp, ElectricBlue.copy(alpha = 0.72f)),
-                    shape = RoundedCornerShape(14.dp)
+                        .neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 4.dp),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.72f)),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = ElectricBlue)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("إدارة التكاليف", color = NeonTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
@@ -491,12 +500,12 @@ fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(FinanceDimens.PrimaryActionButtonSize)
-                        .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 8.dp),
+                        .neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 6.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color(0xFF070A14)),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("المساعد الذكي", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

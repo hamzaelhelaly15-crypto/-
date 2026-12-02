@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,8 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
@@ -58,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.ReportAnalyzerEngine
 import com.example.core.MoneyMath
 import com.example.data.model.AssetCategory
 import com.example.data.model.AssetRecord
@@ -96,6 +101,7 @@ fun DebtsAndRestructuringScreen(
     viewModel: FinanceViewModel,
     initialTab: Int = 0
 ) {
+    val activeReportFilter by viewModel.activeAccountReportFilter.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var scopeFilter by remember { mutableStateOf<FinancialScope?>(null) }
     var showAddLiability by remember { mutableStateOf(false) }
@@ -123,11 +129,13 @@ fun DebtsAndRestructuringScreen(
     val allDebtItems = remember(activePrioritized, settledItems) {
         activePrioritized + settledItems
     }
-    val filteredDebtItems = remember(allDebtItems, scopeFilter) {
-        if (scopeFilter == null) {
-            allDebtItems
-        } else {
-            allDebtItems.filter { FinancialScope.safeValueOf(it.liability.scope) == scopeFilter }
+    val filteredDebtItems = remember(allDebtItems, scopeFilter, activeReportFilter) {
+        allDebtItems.filter { item ->
+            val matchScope = scopeFilter == null || FinancialScope.safeValueOf(item.liability.scope) == scopeFilter
+            val matchReport = activeReportFilter?.let { filter ->
+                ReportAnalyzerEngine.matchesAccountLiability(item.liability, filter)
+            } ?: true
+            matchScope && matchReport
         }
     }
 
@@ -193,8 +201,8 @@ fun DebtsAndRestructuringScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Business, contentDescription = null, tint = ElectricBlue)
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(Icons.Default.Business, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(FinanceDimens.CardIconSize))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             "التزامات الشركة",
                                             style = MaterialTheme.typography.labelLarge,
@@ -205,7 +213,7 @@ fun DebtsAndRestructuringScreen(
                                     }
                                     Text(
                                         text = MoneyMath.formatMoney(companyOwed),
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = ElectricBlue,
                                         maxLines = 1,
@@ -223,8 +231,8 @@ fun DebtsAndRestructuringScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Person, contentDescription = null, tint = RoyalPurple)
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(Icons.Default.Person, contentDescription = null, tint = RoyalPurple, modifier = Modifier.size(FinanceDimens.CardIconSize))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             "الالتزامات الشخصية",
                                             style = MaterialTheme.typography.labelLarge,
@@ -235,7 +243,7 @@ fun DebtsAndRestructuringScreen(
                                     }
                                     Text(
                                         text = MoneyMath.formatMoney(personalOwed),
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = NeonTextPrimary,
                                         maxLines = 1,
@@ -250,7 +258,7 @@ fun DebtsAndRestructuringScreen(
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
                         ) {
                             FilterChip(
                                 selected = scopeFilter == null,
@@ -273,19 +281,53 @@ fun DebtsAndRestructuringScreen(
                         }
                     }
 
+                    activeReportFilter?.let { reportFilter ->
+                        item {
+                            Surface(
+                                color = ElectricBlue.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(FinanceDimens.CardCornerRadius),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("debts_report_filter_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.FilterList, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "فلتر التقرير: ${reportFilter.summaryLabel} (${filteredDebtItems.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = NeonTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { viewModel.clearAccountReportFilter() }) {
+                                        Icon(Icons.Default.Close, contentDescription = null, tint = BrightGold, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Text("إلغاء", color = BrightGold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Button(
                             onClick = { showAddLiability = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(FinanceDimens.PrimaryActionButtonSize)
-                                .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                                .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                                 .testTag("add_liability_btn"),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text("تسجيل التزام / دين / قسط / شيك")
                         }
                     }
@@ -341,13 +383,13 @@ fun DebtsAndRestructuringScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(FinanceDimens.PrimaryActionButtonSize)
-                                .neonOutwardPop(ElectricBlue, cornerRadius = 14.dp, elevation = 8.dp)
+                                .neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 6.dp)
                                 .testTag("add_asset_btn"),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = androidx.compose.ui.graphics.Color(0xFF060913))
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text("إضافة أصل أو مستحقات جديدة", fontWeight = FontWeight.Bold)
                         }
                     }
@@ -366,15 +408,15 @@ fun DebtsAndRestructuringScreen(
                             NeonGlassCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 accentColor = ElectricBlue,
-                                cornerRadius = 16.dp
+                                cornerRadius = FinanceDimens.CardCornerRadius
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding).fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(asset.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(asset.name, style = MaterialTheme.typography.titleSmall)
                                         Text(
                                             "${AssetCategory.safeValueOf(asset.category).arabicLabel} • ${FinancialScope.safeValueOf(asset.scope).arabicLabel}",
                                             style = MaterialTheme.typography.bodySmall,
@@ -392,8 +434,16 @@ fun DebtsAndRestructuringScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = ElectricBlue
                                         )
-                                        IconButton(onClick = { deletingAsset = asset }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "حذف الأصل", tint = LossRed)
+                                        IconButton(
+                                            onClick = { deletingAsset = asset },
+                                            modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "حذف الأصل",
+                                                tint = LossRed,
+                                                modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                            )
                                         }
                                     }
                                 }
@@ -407,22 +457,25 @@ fun DebtsAndRestructuringScreen(
                 val plans = bundle.restructuringPlans
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(
+                        horizontal = FinanceDimens.ScreenHorizontalPadding,
+                        vertical = FinanceDimens.ScreenVerticalPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
                 ) {
                     item {
                         NeonGlassCard(
                             modifier = Modifier.fillMaxWidth(),
                             accentColor = RoyalPurple,
-                            cornerRadius = 18.dp
+                            cornerRadius = FinanceDimens.CardCornerRadius
                         ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.padding(FinanceDimens.CardInnerPadding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = ElectricBlue)
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(FinanceDimens.CardIconSize))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         "مساعد إعادة هيكلة الديون والسيولة",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = NeonTextPrimary
                                     )
                                 }
@@ -446,11 +499,11 @@ fun DebtsAndRestructuringScreen(
                             NeonGlassCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 accentColor = RoyalPurple,
-                                cornerRadius = 18.dp
+                                cornerRadius = FinanceDimens.CardCornerRadius
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -699,11 +752,12 @@ private fun LiabilityPriorityCard(
                         onClick = onPay,
                         colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
                         modifier = Modifier
-                            .height(42.dp)
-                            .testTag("pay_debt_btn_${l.id}")
+                            .height(38.dp)
+                            .testTag("pay_debt_btn_${l.id}"),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Default.Payments, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text("سداد جزئي / كلي")
                     }
                 } else {
@@ -717,15 +771,29 @@ private fun LiabilityPriorityCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onEdit,
-                        modifier = Modifier.testTag("edit_debt_btn_${l.id}")
+                        modifier = Modifier
+                            .size(FinanceDimens.SmallIconButtonSize)
+                            .testTag("edit_debt_btn_${l.id}")
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = "تعديل الالتزام", tint = ElectricBlue)
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "تعديل الالتزام",
+                            tint = ElectricBlue,
+                            modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                        )
                     }
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.testTag("delete_debt_btn_${l.id}")
+                        modifier = Modifier
+                            .size(FinanceDimens.SmallIconButtonSize)
+                            .testTag("delete_debt_btn_${l.id}")
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "حذف الالتزام", tint = LossRed)
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "حذف الالتزام",
+                            tint = LossRed,
+                            modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                        )
                     }
                 }
             }

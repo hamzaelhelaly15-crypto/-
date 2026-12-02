@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -7,7 +8,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,7 +20,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
@@ -44,7 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.ReportAnalyzerEngine
 import com.example.core.MoneyMath
 import com.example.data.model.ContactRecord
 import com.example.data.model.ContactType
@@ -61,7 +69,9 @@ import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.neonOutwardPop
+import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
@@ -74,14 +84,24 @@ fun ContactsScreen(
     bundle: FinanceDashboardBundle,
     viewModel: FinanceViewModel
 ) {
+    val activeReportFilter by viewModel.activeAccountReportFilter.collectAsStateWithLifecycle()
     var showAddDialog by remember { mutableStateOf(false) }
     var statementContact by remember { mutableStateOf<ContactRecord?>(null) }
     var deletingContact by remember { mutableStateOf<ContactRecord?>(null) }
 
+    val visibleContacts = remember(bundle.contacts, activeReportFilter) {
+        val filter = activeReportFilter
+        if (filter == null) bundle.contacts
+        else bundle.contacts.filter { ReportAnalyzerEngine.matchesAccountContact(it, filter) }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Row(
@@ -90,49 +110,87 @@ fun ContactsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
-                    Text("${bundle.contacts.size} جهة مسجلة", style = MaterialTheme.typography.bodySmall)
+                    Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
+                    Text("${visibleContacts.size} جهة مطابقة", style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
                     onClick = { showAddDialog = true },
                     modifier = Modifier
-                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                         .testTag("add_contact_btn"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("جهة جديدة")
                 }
             }
         }
 
-        if (bundle.contacts.isEmpty()) {
+        activeReportFilter?.let { reportFilter ->
+            item {
+                Surface(
+                    color = ElectricBlue.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(FinanceDimens.CardCornerRadius),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("contacts_report_filter_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.FilterList, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "فلتر التقرير: ${reportFilter.summaryLabel} (${visibleContacts.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeonTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.clearAccountReportFilter() }) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = BrightGold, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text("إلغاء", color = BrightGold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (visibleContacts.isEmpty()) {
             item {
                 EmptyFinanceState(
                     icon = Icons.Default.Groups,
-                    title = "لا يوجد عملاء أو موردون مسجلون",
+                    title = if (activeReportFilter != null) "لا توجد جهات مطابقة للتقرير" else "لا يوجد عملاء أو موردون مسجلون",
                     description = "سجّل العملاء، الموردين، جهات التعاقد، الأفراد، والبنوك مع الرصيد الافتتاحي وكشف الحساب.",
                     actionLabel = "إضافة أول جهة تعامل",
                     onAction = { showAddDialog = true }
                 )
             }
         } else {
-            items(bundle.contacts, key = { it.id }) { c ->
+            items(visibleContacts, key = { it.id }) { c ->
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = if (c.remainingBalanceMinor >= 0L) ProfitGreen else LossRed,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(c.name, style = MaterialTheme.typography.titleMedium)
+                                Text(c.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     "${ContactType.safeValueOf(c.contactType).arabicLabel} • ${FinancialScope.safeValueOf(c.scope).arabicLabel}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -141,7 +199,7 @@ fun ContactsScreen(
                             }
                             Text(
                                 MoneyMath.formatMoney(c.remainingBalanceMinor, c.currency),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (c.remainingBalanceMinor >= 0L) ProfitGreen else LossRed
                             )
@@ -153,11 +211,20 @@ fun ContactsScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             TextButton(onClick = { statementContact = c }) { Text("كشف الحساب التفصيلي") }
-                            IconButton(onClick = { deletingContact = c }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف الجهة", tint = LossRed)
+                            IconButton(
+                                onClick = { deletingContact = c },
+                                modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "حذف الجهة",
+                                    tint = LossRed,
+                                    modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                )
                             }
                         }
                     }
@@ -209,8 +276,11 @@ fun ProjectsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Row(
@@ -219,18 +289,19 @@ fun ProjectsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("المشروعات والعقود", style = MaterialTheme.typography.titleLarge, color = NeonTextPrimary)
+                    Text("المشروعات والعقود", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
                     Text("${summaries.size} مشروع / عقد مسجل", style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
                     onClick = { showAddProject = true },
                     modifier = Modifier
-                        .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                         .testTag("add_project_btn"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("مشروع جديد")
                 }
@@ -253,16 +324,19 @@ fun ProjectsScreen(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = if (ps.netProfitMinor >= 0L) ElectricBlue else LossRed,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(p.name, style = MaterialTheme.typography.titleMedium)
+                                Text(p.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     "${ProjectCategory.safeValueOf(p.category).arabicLabel} • العميل: ${p.clientName}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -271,12 +345,12 @@ fun ProjectsScreen(
                             }
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(7.dp)
                             ) {
                                 Text(
                                     ProjectStatus.safeValueOf(p.status).arabicLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
                         }
@@ -316,8 +390,16 @@ fun ProjectsScreen(
                                 "${MoneyMath.formatDate(p.startDateMillis)} - ${MoneyMath.formatDate(p.endDateMillis)}",
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            IconButton(onClick = { deletingProject = p }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف المشروع", tint = LossRed)
+                            IconButton(
+                                onClick = { deletingProject = p },
+                                modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "حذف المشروع",
+                                    tint = LossRed,
+                                    modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                )
                             }
                         }
                     }

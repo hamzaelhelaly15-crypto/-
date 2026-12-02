@@ -163,7 +163,7 @@ fun Modifier.neonOutwardPop(
 fun NeonGlassCard(
     modifier: Modifier = Modifier,
     accentColor: Color = ElectricBlue,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = FinanceDimens.CardCornerRadius,
     containerColor: Color = NeonGlassSurface,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -178,13 +178,13 @@ fun NeonGlassCard(
     )
     Card(
         modifier = modifier
-            .neonOutwardPop(accentColor = accentColor, cornerRadius = cornerRadius, elevation = 10.dp)
+            .neonOutwardPop(accentColor = accentColor, cornerRadius = cornerRadius, elevation = 6.dp)
             .then(
-                if (onClick != null) Modifier.minimumInteractiveComponentSize().clickable(onClick = onClick) else Modifier
+                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
             ),
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.25.dp, borderBrush),
+        border = BorderStroke(1.dp, borderBrush),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Box(
@@ -192,7 +192,7 @@ fun NeonGlassCard(
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.11f),
+                        0.0f to Color.White.copy(alpha = 0.10f),
                         0.28f to Color.Transparent,
                         1.0f to accentColor.copy(alpha = 0.04f)
                     )
@@ -217,7 +217,7 @@ fun NeonIconBadge(
     Surface(
         modifier = modifier
             .size(size)
-            .neonOutwardPop(accentColor = tint, cornerRadius = cornerRadius, elevation = 5.dp),
+            .neonOutwardPop(accentColor = tint, cornerRadius = cornerRadius, elevation = 3.dp),
         shape = shape,
         color = tint.copy(alpha = 0.16f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.62f))
@@ -280,15 +280,15 @@ fun SyncStatusBadge(
         modifier = modifier.testTag("sync_status_badge")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = syncStatus.visualState.arabicLabel,
                 tint = fgColor,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(13.dp)
             )
             Text(
                 text = label,
@@ -317,11 +317,11 @@ fun ExecutiveHeroBanner(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .neonOutwardPop(accentColor = RoyalPurple, cornerRadius = FinanceDimens.HeroCornerRadius, elevation = 10.dp),
+            .neonOutwardPop(accentColor = RoyalPurple, cornerRadius = FinanceDimens.HeroCornerRadius, elevation = 6.dp),
         shape = RoundedCornerShape(FinanceDimens.HeroCornerRadius),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         border = BorderStroke(
-            1.3.dp,
+            1.1.dp,
             Brush.linearGradient(
                 listOf(RoyalPurple.copy(alpha = 0.85f), ElectricBlue.copy(alpha = 0.80f), BrightGold.copy(alpha = 0.60f))
             )
@@ -342,7 +342,7 @@ fun ExecutiveHeroBanner(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
+                    .height(2.dp)
                     .background(
                         Brush.horizontalGradient(
                             listOf(RoyalPurple, ElectricBlue, BrightGold)
@@ -351,7 +351,7 @@ fun ExecutiveHeroBanner(
             )
             Column(
                 modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -361,40 +361,39 @@ fun ExecutiveHeroBanner(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             color = NeonTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = NeonTextSecondary,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         color = BrightGold.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(7.dp),
                         border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.55f))
                     ) {
                         Text(
-                            text = "EGP ج.م",
+                            text = "EGP",
                             color = BrightGold,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = primaryMetricLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = NeonTextSecondary
                     )
                     Text(
@@ -409,12 +408,12 @@ fun ExecutiveHeroBanner(
 
                 Surface(
                     color = Color.White.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.30f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -426,10 +425,10 @@ fun ExecutiveHeroBanner(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = secondaryMetricValue,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             color = BrightGold,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -459,11 +458,11 @@ fun FinancialKpiCard(
     ) {
         Column(
             modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 NeonIconBadge(
                     icon = icon,
@@ -474,7 +473,7 @@ fun FinancialKpiCard(
                 )
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = NeonTextSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -483,7 +482,7 @@ fun FinancialKpiCard(
             }
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = NeonTextPrimary,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -494,7 +493,7 @@ fun FinancialKpiCard(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = NeonTextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -521,11 +520,11 @@ fun FinancialComparisonChart(
     ) {
         Column(
             modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "المؤشر المالي المرئي",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 color = NeonTextPrimary
             )
             val bars = listOf(
@@ -535,7 +534,7 @@ fun FinancialComparisonChart(
                 Triple("المصروفات التشغيلية", expenseMinor.coerceAtLeast(0L), BrightGold)
             )
             bars.forEach { (label, amount, color) ->
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -549,10 +548,10 @@ fun FinancialComparisonChart(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = MoneyMath.formatMoney(amount),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = color,
                             maxLines = 1
@@ -561,19 +560,19 @@ fun FinancialComparisonChart(
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(6.dp)
                     ) {
                         drawRoundRect(
                             color = Color(0x28FFFFFF),
-                            cornerRadius = CornerRadius(6f, 6f),
+                            cornerRadius = CornerRadius(5f, 5f),
                             size = size
                         )
                         val ratio = if (maxVal > 0f) (amount.toFloat() / maxVal).coerceIn(0f, 1f) else 0f
                         if (ratio > 0f) {
                             drawRoundRect(
                                 color = color,
-                                cornerRadius = CornerRadius(6f, 6f),
-                                size = Size(width = max(size.width * ratio, 10f), height = size.height),
+                                cornerRadius = CornerRadius(5f, 5f),
+                                size = Size(width = max(size.width * ratio, 8f), height = size.height),
                                 topLeft = Offset.Zero
                             )
                         }
@@ -603,7 +602,7 @@ fun EmptyFinanceState(
                 .fillMaxWidth()
                 .padding(FinanceDimens.CardInnerPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             NeonIconBadge(
                 icon = icon,
@@ -614,7 +613,7 @@ fun EmptyFinanceState(
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 color = NeonTextPrimary
             )
             Text(
@@ -627,10 +626,9 @@ fun EmptyFinanceState(
                     onClick = onAction,
                     modifier = Modifier
                         .height(FinanceDimens.PrimaryActionButtonSize)
-                        .minimumInteractiveComponentSize()
                         .testTag(testTag),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(actionLabel)
                 }

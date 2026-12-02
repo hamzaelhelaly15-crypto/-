@@ -1,0 +1,8 @@
+{
+  "name": "الشركة الوطنية اللوجيستية — نظام الفواتير",
+  "description": "نظام إصدار ومتابعة الفواتير للشركة الوطنية اللوجيستية للتوريدات الغذائية والتغذية المدرسية وتصدير الحاصلات الزراعية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

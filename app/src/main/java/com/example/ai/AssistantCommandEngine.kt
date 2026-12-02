@@ -158,7 +158,8 @@ sealed interface AssistantExecutionOutcome {
 
     data class NeedsGeminiStream(
         val question: String,
-        val context: String
+        val context: String,
+        val history: List<AiConversationTurn> = emptyList()
     ) : AssistantExecutionOutcome
 
     data class Unauthorized(val message: String) : AssistantExecutionOutcome
@@ -221,7 +222,8 @@ class AssistantCommandEngine(
         prompt: String,
         pendingAction: PendingAssistantAction?,
         isOnline: Boolean,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        conversationHistory: List<AiConversationTurn> = emptyList()
     ): AssistantExecutionOutcome {
         val authorizedUid = repository.authorizedUserIdOrNull()
             ?: return AssistantExecutionOutcome.Unauthorized(
@@ -323,22 +325,145 @@ class AssistantCommandEngine(
             }
 
             ParsedIntentKind.UNKNOWN_NEEDS_CLARIFICATION -> {
-                AssistantExecutionOutcome.Reply(
-                    parsed.clarificationReason
-                        ?: "لم أفهم المطلوب بدقة. يمكنك أن تطلب مثلاً:\n• اعرض رصيد الخزينة\n• اعرض الالتزامات القائمة\n• سجل لي التزام مالي بقيمة 2000 جنيه\n• سجّل مصروف 500 جنيه نقل بضاعة\n• استخرج تقريراً مالياً لهذا الشهر"
-                )
+                when {
+                    parsed.clarificationReason != null -> {
+                        AssistantExecutionOutcome.Reply(parsed.clarificationReason)
+                    }
+                    !isOnline -> {
+                        AssistantExecutionOutcome.Reply(
+                            "لم أفهم المطلوب بدقة. يمكنك أن تطلب مثلاً:\n• اعرض رصيد الخزينة\n• اعرض الالتزامات القائمة\n• سجل لي التزام مالي بقيمة 2000 جنيه\n• سجّل مصروف 500 جنيه نقل بضاعة\n• استخرج تقريراً مالياً لهذا الشهر"
+                        )
+                    }
+                    else -> {
+                        handleInteractiveGeminiTurn(trimmed, conversationHistory)
+                    }
+                }
             }
 
             ParsedIntentKind.ANALYTICAL_OR_OPEN -> {
-                val snapshot = repository.loadLiveSnapshot()
                 if (!isOnline) {
                     AssistantExecutionOutcome.Reply(
                         "التحليل الحواري الذكي يتطلب اتصالاً بالإنترنت.\nيمكنك استخدام الأوامر المباشرة دون إنترنت مثل: «اعرض رصيد الخزينة»، «اعرض الالتزامات»، «سجل لي التزام مالي بقيمة 2000 جنيه»، «سجّل مصروف 100 جنيه...»، و«استخرج تقريراً مالياً لهذا الشهر»."
                     )
                 } else {
-                    val context = aiService.buildLiveFinancialContext(snapshot)
-                    AssistantExecutionOutcome.NeedsGeminiStream(question = trimmed, context = context)
+                    handleInteractiveGeminiTurn(trimmed, conversationHistory)
                 }
+            }
+        }
+    }
+
+    private suspend fun handleInteractiveGeminiTurn(
+        prompt: String,
+        conversationHistory: List<AiConversationTurn>
+    ): AssistantExecutionOutcome {
+        val snapshot = repository.loadLiveSnapshot()
+        val context = aiService.buildLiveFinancialContext(snapshot)
+        val aiIntent = aiService.analyzeConversationalCommand(
+            userPrompt = prompt,
+            history = conversationHistory,
+            financialContext = context
+        )
+        return when (aiIntent.intentType) {
+            AiInteractiveIntentType.CREATE_TRANSACTION -> {
+                val amountMinor = aiIntent.amountMinor
+                if (amountMinor == null || amountMinor <= 0L) {
+                    AssistantExecutionOutcome.Reply(
+                        aiIntent.assistantMessage.ifBlank {
+                            "لتسجيل المعاملة بدقة، يرجى تحديد المبلغ بالأرقام ونوع العملية (مثال: 500 جنيه مصروف نقل)."
+                        }
+                    )
+                } else {
+                    val txType = TransactionType.safeValueOf(aiIntent.txType)
+                    val scope = if (aiIntent.scope.equals("PERSONAL", ignoreCase = true)) TxScope.PERSONAL else TxScope.COMPANY
+                    val aiParsed = ParsedAssistantCommand(
+                        kind = ParsedIntentKind.PREPARE_CREATE_TX,
+                        rawText = prompt,
+                        normalizedText = normalizeArabic(prompt),
+                        txType = txType,
+                        scope = scope,
+                        currency = aiIntent.currency.ifBlank { "EGP" },
+                        amountMinor = amountMinor,
+                        accountHint = aiIntent.accountHint,
+                        projectHint = aiIntent.projectHint,
+                        description = aiIntent.description.ifBlank { prompt },
+                        category = aiIntent.category.ifBlank { inferCategory(normalizeArabic(prompt), txType) }
+                    )
+                    prepareCreateTransaction(aiParsed, snapshot)
+                }
+            }
+
+            AiInteractiveIntentType.CREATE_LIABILITY -> {
+                val amountMinor = aiIntent.amountMinor
+                if (amountMinor == null || amountMinor <= 0L) {
+                    AssistantExecutionOutcome.Reply(
+                        aiIntent.assistantMessage.ifBlank {
+                            "لتسجيل الالتزام المالي، يرجى تحديد المبلغ بالأرقام واسم الدائن أو المستفيد."
+                        }
+                    )
+                } else {
+                    val liabScope = if (aiIntent.scope.equals("PERSONAL", ignoreCase = true)) {
+                        FinancialScope.PERSONAL
+                    } else {
+                        FinancialScope.COMPANY
+                    }
+                    val aiParsed = ParsedAssistantCommand(
+                        kind = ParsedIntentKind.PREPARE_CREATE_LIABILITY,
+                        rawText = prompt,
+                        normalizedText = normalizeArabic(prompt),
+                        amountMinor = amountMinor,
+                        currency = aiIntent.currency.ifBlank { "EGP" },
+                        liabilityScope = liabScope,
+                        liabilityScopeExplicit = aiIntent.scope.isNotBlank(),
+                        liabilityCategory = LiabilityCategory.safeValueOf(aiIntent.liabilityCategory),
+                        creditorName = aiIntent.creditorName,
+                        liabilityTitle = aiIntent.description
+                    )
+                    prepareCreateLiability(aiParsed)
+                }
+            }
+
+            AiInteractiveIntentType.PAY_LIABILITY -> {
+                val aiParsed = ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_PAY_LIABILITY,
+                    rawText = prompt,
+                    normalizedText = normalizeArabic(prompt),
+                    amountMinor = aiIntent.amountMinor,
+                    creditorName = aiIntent.creditorName,
+                    accountHint = aiIntent.accountHint
+                )
+                preparePayLiability(aiParsed, snapshot)
+            }
+
+            AiInteractiveIntentType.EDIT_TRANSACTION -> {
+                val aiParsed = ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_EDIT_TX,
+                    rawText = prompt,
+                    normalizedText = normalizeArabic(prompt),
+                    amountMinor = aiIntent.amountMinor,
+                    targetTxNumber = aiIntent.targetTxNumber,
+                    useLatestTx = aiIntent.useLatestTx || aiIntent.targetTxNumber == null,
+                    newDescription = aiIntent.description.takeIf { it.isNotBlank() }
+                )
+                prepareEditTransaction(aiParsed, snapshot)
+            }
+
+            AiInteractiveIntentType.DELETE_TRANSACTION -> {
+                val aiParsed = ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_DELETE_TX,
+                    rawText = prompt,
+                    normalizedText = normalizeArabic(prompt),
+                    targetTxNumber = aiIntent.targetTxNumber,
+                    useLatestTx = aiIntent.useLatestTx || aiIntent.targetTxNumber == null
+                )
+                prepareDeleteTransaction(aiParsed, snapshot)
+            }
+
+            AiInteractiveIntentType.CHAT_OR_ANALYSIS -> {
+                AssistantExecutionOutcome.NeedsGeminiStream(
+                    question = prompt,
+                    context = context,
+                    history = conversationHistory
+                )
             }
         }
     }

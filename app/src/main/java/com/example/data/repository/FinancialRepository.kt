@@ -36,6 +36,10 @@ import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.UserSettings
+import com.example.data.model.PoEventRecord
+import com.example.data.model.PoEventType
+import com.example.data.model.PoEventStatus
+import com.example.data.model.CostCenter
 import com.example.data.security.CryptoBox
 import com.example.data.sync.CloudTransport
 import com.example.data.sync.ConnectivityObserver
@@ -76,6 +80,7 @@ data class LiveFinancialSnapshot(
     val productionRuns: List<ProductionRun>,
     val cateringCostings: List<CateringCosting>,
     val exportCostings: List<ExportCosting>,
+    val poEvents: List<PoEventRecord>,
     val settings: UserSettings,
     val overview: CombinedFinancialOverview,
     val projectSummaries: List<ProjectFinancialSummary>,
@@ -1528,6 +1533,8 @@ class FinancialRepository(
             .sortedBy { it.contractTitle }
         val exportCostings = loadCollectionDirect(uid, CollectionNames.EXPORT_COSTINGS, LocalJsonCodec::decodeExportCosting)
             .sortedBy { it.shipmentName }
+        val poEvents = loadCollectionDirect(uid, CollectionNames.PO_EVENTS, LocalJsonCodec::decodePoEvent)
+            .sortedByDescending { it.createdAt }
         val settings = financialDao.getRecord(uid, CollectionNames.SETTINGS, SETTINGS_DOC_ID)
             ?.let { runCatching { LocalJsonCodec.decodeSettings(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
             ?: UserSettings(id = SETTINGS_DOC_ID, userId = uid)
@@ -1546,11 +1553,80 @@ class FinancialRepository(
             productionRuns = productionRuns,
             cateringCostings = cateringCostings,
             exportCostings = exportCostings,
+            poEvents = poEvents,
             settings = settings,
             overview = FinancialEngine.computeCombinedOverview(accounts, assets, liabilities, transactions),
             projectSummaries = FinancialEngine.computeProjectSummaries(projects, transactions),
             prioritizedDebts = FinancialEngine.prioritizeDebts(liabilities)
         )
+    }
+
+    suspend fun upsertPoEvent(item: PoEventRecord): Result<PoEventRecord> {
+        return try {
+            val uid = requireUserId()
+            val clean = item.id.ifBlank { newId() }.let { id ->
+                item.copy(id = id, createdAt = if (item.createdAt == 0L) System.currentTimeMillis() else item.createdAt)
+            }
+            roomDb.withTransaction {
+                upsertOfflineInTx(
+                    uid = uid,
+                    collection = CollectionNames.PO_EVENTS,
+                    docId = clean.id,
+                    plainJson = LocalJsonCodec.encodePoEvent(clean)
+                )
+                appendAuditInTx(
+                    uid = uid,
+                    action = AuditAction.CREATE,
+                    entityType = "PoEvent",
+                    entityId = clean.id,
+                    summary = "تسجيل/تحديث (${clean.type.arabicLabel}): ${clean.title} بقيمة ${clean.totalAmount} ${clean.currency}"
+                )
+            }
+            triggerBackgroundSync(uid)
+            Result.success(clean)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to upsert PO event", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePoEvent(id: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            roomDb.withTransaction {
+                val existing = financialDao.getRecord(uid, CollectionNames.PO_EVENTS, id)
+                if (existing != null) {
+                    val deletedRecord = existing.copy(deleted = true, updatedAtMillis = System.currentTimeMillis(), syncStatus = LocalSyncStatus.PENDING_SYNC)
+                    financialDao.upsertRecord(deletedRecord)
+                    outboxDao.removeStalePendingForDoc(uid, CollectionNames.PO_EVENTS, id)
+                    outboxDao.enqueue(
+                        SyncOutboxEntity(
+                            clientOpId = UUID.randomUUID().toString(),
+                            userId = uid,
+                            collectionName = CollectionNames.PO_EVENTS,
+                            docId = id,
+                            opType = OutboxOpType.DELETE,
+                            encryptedPayload = null,
+                            status = OutboxStatus.PENDING,
+                            createdAtMillis = System.currentTimeMillis(),
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                    appendAuditInTx(
+                        uid = uid,
+                        action = AuditAction.DELETE,
+                        entityType = "PoEvent",
+                        entityId = id,
+                        summary = "حذف البند رقم $id من لوحة أوامر الشراء والفعاليات"
+                    )
+                }
+            }
+            triggerBackgroundSync(uid)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete PO event", e)
+            Result.failure(e)
+        }
     }
 
     suspend fun updateTransactionSafely(updated: TransactionRecord): Result<TransactionRecord> {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -82,6 +83,7 @@ import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
@@ -105,12 +107,12 @@ fun CostControlProScreen(
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 8.dp) {
             tabs.forEachIndexed { idx, title ->
                 Tab(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
-                    text = { Text(title) }
+                    text = { Text(title, style = MaterialTheme.typography.labelLarge) }
                 )
             }
         }
@@ -147,8 +149,11 @@ private fun CostControlDashboardTab(bundle: FinanceDashboardBundle) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             ExecutiveHeroBanner(
@@ -165,24 +170,27 @@ private fun CostControlDashboardTab(bundle: FinanceDashboardBundle) {
             NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 accentColor = ElectricBlue,
-                cornerRadius = 16.dp
+                cornerRadius = FinanceDimens.CardCornerRadius
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("مؤشرات الرقابة الحرجة", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
+                Column(
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("مؤشرات الرقابة الحرجة", style = MaterialTheme.typography.titleSmall, color = NeonTextPrimary)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("أصناف وصلت للحد الأدنى:")
+                        Text("أصناف وصلت للحد الأدنى:", style = MaterialTheme.typography.bodySmall)
                         Text("${lowStockItems.size}", fontWeight = FontWeight.Bold, color = if (lowStockItems.isNotEmpty()) LossRed else ProfitGreen)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("وصفات بهامش سالب:")
+                        Text("وصفات بهامش سالب:", style = MaterialTheme.typography.bodySmall)
                         Text("${negativeRecipes.size}", fontWeight = FontWeight.Bold, color = if (negativeRecipes.isNotEmpty()) LossRed else ProfitGreen)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("عقود إعاشة غير مربحة:")
+                        Text("عقود إعاشة غير مربحة:", style = MaterialTheme.typography.bodySmall)
                         Text("${unprofitableCaterings.size}", fontWeight = FontWeight.Bold, color = if (unprofitableCaterings.isNotEmpty()) LossRed else ProfitGreen)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("انحرافات إنتاج غير مفسرة:")
+                        Text("انحرافات إنتاج غير مفسرة:", style = MaterialTheme.typography.bodySmall)
                         Text("${bundle.productionVariances.count { it.isAnomaly }}", fontWeight = FontWeight.Bold, color = BrightGold)
                     }
                 }
@@ -197,11 +205,11 @@ private fun CostControlDashboardTab(bundle: FinanceDashboardBundle) {
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = ElectricBlue,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text("رأس المال العامل المطلوب لعقود الإعاشة المسجلة", style = MaterialTheme.typography.titleSmall)
-                        Text(MoneyMath.formatMoney(totalWorkingCap), style = MaterialTheme.typography.titleLarge, color = ElectricBlue, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.padding(FinanceDimens.CardInnerPadding)) {
+                        Text("رأس المال العامل المطلوب لعقود الإعاشة المسجلة", style = MaterialTheme.typography.bodySmall)
+                        Text(MoneyMath.formatMoney(totalWorkingCap), style = MaterialTheme.typography.titleMedium, color = ElectricBlue, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -219,22 +227,25 @@ private fun InventoryAndMovementsTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Button(
                 onClick = { showAddItem = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .height(FinanceDimens.PrimaryActionButtonSize)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                     .testTag("add_inventory_item_btn"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text("إضافة مادة خام / منتج جديد")
             }
         }
@@ -255,12 +266,15 @@ private fun InventoryAndMovementsTab(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = ElectricBlue,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, style = MaterialTheme.typography.titleMedium)
+                                Text(item.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     "${InventoryItemKind.safeValueOf(item.itemKind).arabicLabel} • الوحدة: ${unit.arabicLabel}",
                                     style = MaterialTheme.typography.bodySmall
@@ -268,22 +282,24 @@ private fun InventoryAndMovementsTab(
                             }
                             Text(
                                 "${MoneyMath.formatQty(item.currentQtyScaled)} ${unit.arabicLabel}",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = ElectricBlue
                             )
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("المتوسط المرجح: ${MoneyMath.milliMinorToUnitPriceDisplay(item.weightedAvgCostMilliMinor)} ${item.currency}")
-                            Text("آخر شراء: ${MoneyMath.milliMinorToUnitPriceDisplay(item.lastPurchaseCostMilliMinor)} ${item.currency}")
+                            Text("المتوسط المرجح: ${MoneyMath.milliMinorToUnitPriceDisplay(item.weightedAvgCostMilliMinor)} ${item.currency}", style = MaterialTheme.typography.bodySmall)
+                            Text("آخر شراء: ${MoneyMath.milliMinorToUnitPriceDisplay(item.lastPurchaseCostMilliMinor)} ${item.currency}", style = MaterialTheme.typography.bodySmall)
                         }
                         Button(
                             onClick = { movingItem = item },
+                            modifier = Modifier.height(36.dp),
+                            shape = RoundedCornerShape(9.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
                         ) {
-                            Icon(Icons.Default.SwapVert, contentDescription = null)
+                            Icon(Icons.Default.SwapVert, contentDescription = null, modifier = Modifier.size(FinanceDimens.SmallActionIconSize))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("تسجيل شراء / صرف / مرتجع / هالك")
+                            Text("تسجيل شراء / صرف / مرتجع / هالك", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -292,15 +308,15 @@ private fun InventoryAndMovementsTab(
 
         if (bundle.stockMovements.isNotEmpty()) {
             item {
-                Text("سجل حركات المخزون وأسعار الموردين (${bundle.stockMovements.size})", style = MaterialTheme.typography.titleMedium)
+                Text("سجل حركات المخزون وأسعار الموردين (${bundle.stockMovements.size})", style = MaterialTheme.typography.titleSmall)
             }
             items(bundle.stockMovements.take(15), key = { it.id }) { m ->
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = RoyalPurple,
-                    cornerRadius = 14.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
+                    Column(modifier = Modifier.padding(FinanceDimens.CardInnerPadding)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${m.itemName} • ${StockMovementType.safeValueOf(m.movementType).arabicLabel}", style = MaterialTheme.typography.labelLarge)
                             Text(MoneyMath.formatMoney(m.totalCostMinor), fontWeight = FontWeight.Bold)
@@ -344,22 +360,25 @@ private fun RecipesCostingTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Button(
                 onClick = { showAddRecipe = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .height(FinanceDimens.PrimaryActionButtonSize)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                     .testTag("add_recipe_btn"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text("إنشاء وصفة / وجبة جديدة وحساب تكلفتها")
             }
         }
@@ -380,17 +399,20 @@ private fun RecipesCostingTab(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = if (b.grossProfitPerServingMinor >= 0L) ProfitGreen else LossRed,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("${recipe.name} (إصدار ${recipe.revisionNumber})", style = MaterialTheme.typography.titleMedium)
+                                Text("${recipe.name} (إصدار ${recipe.revisionNumber})", style = MaterialTheme.typography.titleSmall)
                                 Text("${recipe.category} • ${recipe.servingsCount} وجبة/حصة", style = MaterialTheme.typography.bodySmall)
                             }
                             Text(
                                 MoneyMath.formatMoney(b.costPerServingMinor, recipe.currency),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = ElectricBlue
                             )
@@ -415,14 +437,30 @@ private fun RecipesCostingTab(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            OutlinedButton(onClick = { viewModel.duplicateRecipe(recipe) }) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.duplicateRecipe(recipe) },
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(9.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(FinanceDimens.SmallActionIconSize))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("نسخ الوصفة")
+                                Text("نسخ الوصفة", style = MaterialTheme.typography.labelMedium)
                             }
-                            IconButton(onClick = { deletingRecipe = recipe }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف الوصفة", tint = LossRed)
+                            IconButton(
+                                onClick = { deletingRecipe = recipe },
+                                modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "حذف الوصفة",
+                                    tint = LossRed,
+                                    modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                )
                             }
                         }
                     }
@@ -462,8 +500,11 @@ private fun ProductionMonitoringTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Button(
@@ -471,14 +512,14 @@ private fun ProductionMonitoringTab(
                 enabled = bundle.recipes.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .height(FinanceDimens.PrimaryActionButtonSize)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                     .testTag("add_production_run_btn"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text("تسجيل تشغيل إنتاج ومقارنة الاستهلاك")
             }
         }
@@ -501,36 +542,40 @@ private fun ProductionMonitoringTab(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = if (v.isAnomaly) LossRed else ProfitGreen,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(r.recipeName, style = MaterialTheme.typography.titleMedium)
+                            Text(r.recipeName, style = MaterialTheme.typography.titleSmall)
                             Surface(
                                 color = if (v.isAnomaly) LossRed.copy(alpha = 0.14f) else ProfitGreen.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(7.dp)
                             ) {
                                 Text(
                                     if (v.isAnomaly) "انحراف غير معتاد" else "ضمن الحد الطبيعي",
                                     color = if (v.isAnomaly) LossRed else ProfitGreen,
                                     style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("المخطط: ${MoneyMath.formatQty(r.plannedQtyScaled)}")
-                            Text("الفعلي: ${MoneyMath.formatQty(r.actualQtyScaled)}")
-                            Text("تالف: ${MoneyMath.formatQty(r.damagedQtyScaled)}")
+                            Text("المخطط: ${MoneyMath.formatQty(r.plannedQtyScaled)}", style = MaterialTheme.typography.bodySmall)
+                            Text("الفعلي: ${MoneyMath.formatQty(r.actualQtyScaled)}", style = MaterialTheme.typography.bodySmall)
+                            Text("تالف: ${MoneyMath.formatQty(r.damagedQtyScaled)}", style = MaterialTheme.typography.bodySmall)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("النظري: ${MoneyMath.formatMoney(r.theoreticalConsumedCostMinor)}")
-                            Text("الفعلي: ${MoneyMath.formatMoney(r.actualConsumedCostMinor)}")
+                            Text("النظري: ${MoneyMath.formatMoney(r.theoreticalConsumedCostMinor)}", style = MaterialTheme.typography.bodySmall)
+                            Text("الفعلي: ${MoneyMath.formatMoney(r.actualConsumedCostMinor)}", style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
                             "الانحراف: ${MoneyMath.formatMoney(v.varianceMinor)} (${MoneyMath.formatPercentFromBps(v.variancePercentBps)}) • الهالك: ${MoneyMath.formatMoney(r.wasteCostMinor)}",
                             color = if (v.varianceMinor > 0L) LossRed else ProfitGreen,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodySmall
                         )
                         if (!r.lossReason.isNullOrBlank()) {
                             Text("سبب الفقد: ${r.lossReason}", style = MaterialTheme.typography.bodySmall)
@@ -569,22 +614,25 @@ private fun CateringCostingTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Button(
                 onClick = { showAdd = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .height(FinanceDimens.PrimaryActionButtonSize)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                     .testTag("add_catering_costing_btn"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text("إضافة دراسة عقد تغذية مؤسسية / مدرسية")
             }
         }
@@ -594,9 +642,9 @@ private fun CateringCostingTab(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = RoyalPurple,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(FinanceDimens.CardInnerPadding)) {
                         Text("محاكي الحساسية (What-If Simulation)", style = MaterialTheme.typography.titleSmall, color = NeonTextPrimary)
                         Text("تغير أسعار الغذاء: ${foodDelta.toInt()}%", style = MaterialTheme.typography.bodySmall)
                         Slider(value = foodDelta.toFloat(), onValueChange = { foodDelta = it.toDouble() }, valueRange = -25f..50f)
@@ -625,13 +673,28 @@ private fun CateringCostingTab(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = if (b.netProfitMinor >= 0L) ProfitGreen else LossRed,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(c.contractTitle, style = MaterialTheme.typography.titleMedium)
-                            IconButton(onClick = { deletingCatering = c }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف", tint = LossRed)
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(c.contractTitle, style = MaterialTheme.typography.titleSmall)
+                            IconButton(
+                                onClick = { deletingCatering = c },
+                                modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "حذف",
+                                    tint = LossRed,
+                                    modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                )
                             }
                         }
                         Text("${c.beneficiariesCount} مستفيد × ${c.mealsPerDay} وجبة × ${c.operatingDays} يوم = ${b.totalMeals} وجبة", style = MaterialTheme.typography.bodySmall)
@@ -704,22 +767,25 @@ private fun ExportCostingTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
             Button(
                 onClick = { showAdd = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .neonOutwardPop(RoyalPurple, cornerRadius = 14.dp, elevation = 8.dp)
+                    .height(FinanceDimens.PrimaryActionButtonSize)
+                    .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
                     .testTag("add_export_costing_btn"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text("إضافة دراسة شحنة تصدير زراعي (EXW / FOB / CIF)")
             }
         }
@@ -740,20 +806,35 @@ private fun ExportCostingTab(
                 NeonGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = ElectricBlue,
-                    cornerRadius = 16.dp
+                    cornerRadius = FinanceDimens.CardCornerRadius
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(
+                        modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${e.shipmentName} — ${e.cropName}", style = MaterialTheme.typography.titleMedium)
+                                Text("${e.shipmentName} — ${e.cropName}", style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     "${IncotermModel.safeValueOf(e.incoterm).arabicLabel} • سعر الصرف: ${MoneyMath.formatQty(e.exchangeRateToEgpScaled)} (${MoneyMath.formatDate(e.exchangeRateDateMillis)})",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ElectricBlue
                                 )
                             }
-                            IconButton(onClick = { deletingExport = e }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف", tint = LossRed)
+                            IconButton(
+                                onClick = { deletingExport = e },
+                                modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "حذف",
+                                    tint = LossRed,
+                                    modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                )
                             }
                         }
                         HorizontalDivider()

@@ -48,7 +48,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     )
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
-                        .apply()
+                        .commit()
                     Log.d(TAG, "App Check debug secret configured successfully.")
                 }.onFailure {
                     Log.w(TAG, "Skipped storing App Check debug secret in DEBUG mode.", it)

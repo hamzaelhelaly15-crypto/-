@@ -15,6 +15,10 @@ import com.example.data.model.RecipeRecord
 import com.example.data.model.StockMovement
 import com.example.data.model.TransactionRecord
 import com.example.data.model.UserSettings
+import com.example.data.model.PoEventRecord
+import com.example.data.model.PoEventType
+import com.example.data.model.PoEventStatus
+import com.example.data.model.CostCenter
 import com.google.firebase.Timestamp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,13 +36,14 @@ object CollectionNames {
     const val PRODUCTION_RUNS = "productionRuns"
     const val CATERING_COSTINGS = "cateringCostings"
     const val EXPORT_COSTINGS = "exportCostings"
+    const val PO_EVENTS = "po_events"
     const val AUDIT_LOGS = "auditLogs"
     const val SETTINGS = "settings"
 
     val allUserCollections = listOf(
         ACCOUNTS, ASSETS, LIABILITIES, CONTACTS, PROJECTS, TRANSACTIONS,
         INVENTORY_ITEMS, STOCK_MOVEMENTS, RECIPES, PRODUCTION_RUNS,
-        CATERING_COSTINGS, EXPORT_COSTINGS, AUDIT_LOGS, SETTINGS
+        CATERING_COSTINGS, EXPORT_COSTINGS, PO_EVENTS, AUDIT_LOGS, SETTINGS
     )
 }
 
@@ -681,6 +686,48 @@ object LocalJsonCodec {
         )
     }
 
+    fun encodePoEvent(e: PoEventRecord): String = JSONObject().apply {
+        put("id", e.id)
+        put("type", e.type.name)
+        put("title", e.title)
+        put("entityName", e.entityName)
+        put("costCenter", e.costCenter.name)
+        put("currency", e.currency)
+        put("totalAmount", e.totalAmount)
+        put("itemsDescription", e.itemsDescription)
+        put("executionDate", e.executionDate)
+        put("status", e.status.name)
+        put("authorizedByOwner", e.authorizedByOwner)
+        e.authorizationTimestamp?.let { put("authorizationTimestamp", it) }
+        e.aiFilterSummary?.let { put("aiFilterSummary", it) }
+        e.aiAlerts?.let { put("aiAlerts", it) }
+        e.cfoDecision?.let { put("cfoDecision", it) }
+        put("auditTrail", e.auditTrail)
+        put("createdAt", e.createdAt)
+    }.toString()
+
+    fun decodePoEvent(json: String): PoEventRecord = JSONObject(json).let { o ->
+        PoEventRecord(
+            id = o.optString("id"),
+            type = PoEventType.safeValueOf(o.optString("type")),
+            title = o.optString("title"),
+            entityName = o.optString("entityName"),
+            costCenter = CostCenter.safeValueOf(o.optString("costCenter")),
+            currency = o.optString("currency", "EGP"),
+            totalAmount = o.optDouble("totalAmount", 0.0),
+            itemsDescription = o.optString("itemsDescription"),
+            executionDate = o.optLong("executionDate", System.currentTimeMillis()),
+            status = PoEventStatus.safeValueOf(o.optString("status")),
+            authorizedByOwner = o.optBoolean("authorizedByOwner", false),
+            authorizationTimestamp = if (o.has("authorizationTimestamp") && !o.isNull("authorizationTimestamp")) o.optLong("authorizationTimestamp") else null,
+            aiFilterSummary = o.optNullableStr("aiFilterSummary"),
+            aiAlerts = o.optNullableStr("aiAlerts"),
+            cfoDecision = o.optNullableStr("cfoDecision"),
+            auditTrail = o.optString("auditTrail", "أنشئ بواسطة المالك"),
+            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+        )
+    }
+
     fun toCreateMap(collection: String, uid: String, json: String): Map<String, Any> = when (collection) {
         CollectionNames.ACCOUNTS -> decodeAccount(json).toCreateMap(uid)
         CollectionNames.ASSETS -> decodeAsset(json).toCreateMap(uid)
@@ -694,6 +741,28 @@ object LocalJsonCodec {
         CollectionNames.PRODUCTION_RUNS -> decodeProductionRun(json).toCreateMap(uid)
         CollectionNames.CATERING_COSTINGS -> decodeCateringCosting(json).toCreateMap(uid)
         CollectionNames.EXPORT_COSTINGS -> decodeExportCosting(json).toCreateMap(uid)
+        CollectionNames.PO_EVENTS -> decodePoEvent(json).let { e ->
+            mapOf(
+                "id" to e.id,
+                "userId" to uid,
+                "type" to e.type.name,
+                "title" to e.title,
+                "entityName" to e.entityName,
+                "costCenter" to e.costCenter.name,
+                "currency" to e.currency,
+                "totalAmount" to e.totalAmount,
+                "itemsDescription" to e.itemsDescription,
+                "executionDate" to e.executionDate,
+                "status" to e.status.name,
+                "authorizedByOwner" to e.authorizedByOwner,
+                "authorizationTimestamp" to (e.authorizationTimestamp ?: 0L),
+                "aiFilterSummary" to (e.aiFilterSummary ?: ""),
+                "aiAlerts" to (e.aiAlerts ?: ""),
+                "cfoDecision" to (e.cfoDecision ?: ""),
+                "auditTrail" to e.auditTrail,
+                "createdAt" to e.createdAt
+            )
+        }
         CollectionNames.AUDIT_LOGS -> decodeAuditLog(json).toCreateMap(uid)
         CollectionNames.SETTINGS -> decodeSettings(json).toCreateMap(uid)
         else -> emptyMap()

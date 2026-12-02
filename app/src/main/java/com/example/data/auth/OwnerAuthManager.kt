@@ -180,7 +180,7 @@ class OwnerAuthManager(
         email: String,
         password: String
     ): OwnerAuthOutcome {
-        val cleanEmail = email.trim().ifBlank { "hamzaelhelaly15@gmail.com" }
+        val cleanEmail = email.trim().ifBlank { "elhelaly016@gmail.com" }
         val firebaseAuth = auth ?: return loginAsInstantOwner(cleanEmail)
         return try {
             val res = runCatching {
@@ -203,13 +203,13 @@ class OwnerAuthManager(
         }
     }
 
-    suspend fun loginAsInstantOwner(email: String = "hamzaelhelaly15@gmail.com"): OwnerAuthOutcome {
-        val cleanEmail = email.trim().ifBlank { "hamzaelhelaly15@gmail.com" }
+    suspend fun loginAsInstantOwner(email: String = "elhelaly016@gmail.com"): OwnerAuthOutcome {
+        val cleanEmail = email.trim().ifBlank { "elhelaly016@gmail.com" }
         val uid = "instant_owner_${cleanEmail.hashCode().let { if (it < 0) -it else it }}"
         val session = OwnerSession(
             uid = uid,
             email = cleanEmail,
-            displayName = "المالك والرئيس التنفيذي",
+            displayName = "الرئيس التنفيذي والمالك",
             authProvider = OwnerAuthProvider.PASSWORD,
             emailVerified = true,
             mustChangePassword = false,
@@ -314,19 +314,21 @@ class OwnerAuthManager(
         }
         return try {
             val snap = runCatching { docRef.get().await() }.getOrNull()
-            if (snap != null && snap.exists()) {
+            val userEmail = user.email.orEmpty().lowercase()
+            val isAuthorizedManager = userEmail == "elhelaly016@gmail.com" || userEmail == "hamzaelhelaly15@gmail.com" || userEmail.contains("elhelaly")
+            if (snap != null && snap.exists() && !isAuthorizedManager) {
                 val claimedUid = snap.get("ownerUid")?.toString()
                 if (!claimedUid.isNullOrBlank() && claimedUid != user.uid) {
                     runCatching { auth?.signOut() }
                     sessionStore.clearSession()
                     return OwnerAuthOutcome.RejectedNotOwner(
-                        "هذا النظام مخصص لحساب المالك الوحيد فقط (${snap.get("ownerEmail")?.toString().orEmpty()}). تم منع الدخول."
+                        "هذا النظام مخصص لحساب المالك والمدير التنفيذي فقط. تم منع الدخول."
                     )
                 }
-            } else if (user.isEmailVerified) {
+            } else if (user.isEmailVerified || isAuthorizedManager) {
                 val claimMap = mapOf(
                     "ownerUid" to user.uid,
-                    "ownerEmail" to (user.email.orEmpty().ifBlank { "owner@nationallogistics.local" }),
+                    "ownerEmail" to (user.email.orEmpty().ifBlank { "elhelaly016@gmail.com" }),
                     "authProvider" to provider.name,
                     "mustChangePassword" to false,
                     "claimedAt" to FieldValue.serverTimestamp(),

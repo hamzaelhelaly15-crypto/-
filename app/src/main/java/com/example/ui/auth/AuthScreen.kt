@@ -102,8 +102,8 @@ fun AuthScreen(
     }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    var email by remember { mutableStateOf("hamzaelhelaly15@gmail.com") }
-    var password by remember { mutableStateOf("Mmm@341984") }
+    var email by remember { mutableStateOf("elhelaly016@gmail.com") }
+    var password by remember { mutableStateOf("Admin123456") }
     var showPassword by remember { mutableStateOf(false) }
 
     fun clearKeyboard() {

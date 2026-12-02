@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -61,6 +62,7 @@ import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NeonTextPrimary
 import com.example.ui.theme.ProfitGreen
@@ -413,14 +415,17 @@ fun ReportsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            horizontal = FinanceDimens.ScreenHorizontalPadding,
+            vertical = FinanceDimens.ScreenVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "التقارير المالية والتحليلية",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = NeonTextPrimary
                 )
                 Text(
@@ -435,19 +440,22 @@ fun ReportsScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
             ) {
                 Button(
                     onClick = {
                         val safeName = "NationalLogistics_${selectedReport.name}_${System.currentTimeMillis()}.pdf"
                         pdfLauncher.launch(safeName)
                     },
-                    modifier = Modifier.weight(1f).testTag("export_pdf_btn"),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .testTag("export_pdf_btn"),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("تصدير PDF", maxLines = 1)
                 }
                 OutlinedButton(
@@ -455,11 +463,14 @@ fun ReportsScreen(
                         val safeName = "NationalLogistics_Transactions_${System.currentTimeMillis()}.csv"
                         csvLauncher.launch(safeName)
                     },
-                    modifier = Modifier.weight(1f).testTag("export_csv_btn"),
-                    shape = RoundedCornerShape(14.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .testTag("export_csv_btn"),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.TableChart, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("تصدير Excel CSV", maxLines = 1)
                 }
             }
@@ -535,11 +546,11 @@ fun ReportsScreen(
             NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 accentColor = RoyalPurple,
-                cornerRadius = 18.dp
+                cornerRadius = FinanceDimens.CardCornerRadius
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -547,22 +558,27 @@ fun ReportsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Summarize, contentDescription = null, tint = RoyalPurple)
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                Icons.Default.Summarize,
+                                contentDescription = null,
+                                tint = RoyalPurple,
+                                modifier = Modifier.size(FinanceDimens.CardIconSize)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = selectedReport.arabicLabel,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = NeonTextPrimary
                             )
                         }
                         Surface(
                             color = BrightGold.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(7.dp)
                         ) {
                             Text(
                                 text = "${filteredTx.size} معاملة",
                                 style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }

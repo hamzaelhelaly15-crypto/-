@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -74,6 +76,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -128,6 +131,7 @@ import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsAndBackupScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.screens.TreasuryAccountsScreen
+import com.example.ui.screens.PoAndEventsHubScreen
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.FinanceDimens
@@ -170,6 +174,7 @@ private object AppRoutes {
     const val REPORTS = "reports"
     const val AI_ASSISTANT = "ai_assistant"
     const val ALERTS = "alerts"
+    const val PO_EVENTS_HUB = "po_events_hub"
     const val SETTINGS = "settings"
 
     fun transactions(openAdd: Boolean = false) = "transactions?openAdd=$openAdd"
@@ -311,6 +316,11 @@ private fun AuthenticatedFinanceApp(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    var navHistory by remember { mutableStateOf(listOf(AppRoutes.DASHBOARD)) }
+    var historyIndex by remember { mutableIntStateOf(0) }
+    val canGoBack = historyIndex > 0
+    val canGoForward = historyIndex < navHistory.lastIndex
+
     fun clearImeFocus() {
         runCatching {
             focusManager.clearFocus(force = true)
@@ -318,7 +328,7 @@ private fun AuthenticatedFinanceApp(
         }
     }
 
-    fun navigateTop(route: String) {
+    fun applyNavControllerRoute(route: String) {
         clearImeFocus()
         if (route == AppRoutes.DASHBOARD) {
             val popped = navController.popBackStack(AppRoutes.DASHBOARD, inclusive = false)
@@ -335,6 +345,37 @@ private fun AuthenticatedFinanceApp(
             launchSingleTop = true
             restoreState = false
         }
+    }
+
+    fun navigateToRoute(route: String) {
+        val activeRoute = navHistory.getOrNull(historyIndex)
+        if (activeRoute != route) {
+            val updated = navHistory.subList(0, historyIndex + 1) + route
+            val bounded = if (updated.size > 40) updated.takeLast(40) else updated
+            navHistory = bounded
+            historyIndex = bounded.lastIndex
+        }
+        applyNavControllerRoute(route)
+    }
+
+    fun goBackInHistory() {
+        if (historyIndex > 0) {
+            val targetIndex = historyIndex - 1
+            historyIndex = targetIndex
+            applyNavControllerRoute(navHistory[targetIndex])
+        }
+    }
+
+    fun goForwardInHistory() {
+        if (historyIndex < navHistory.lastIndex) {
+            val targetIndex = historyIndex + 1
+            historyIndex = targetIndex
+            applyNavControllerRoute(navHistory[targetIndex])
+        }
+    }
+
+    BackHandler(enabled = canGoBack) {
+        goBackInHistory()
     }
 
     val isTopLevel = currentRoute == AppRoutes.DASHBOARD ||
@@ -357,6 +398,7 @@ private fun AuthenticatedFinanceApp(
         currentRoute == AppRoutes.REPORTS -> "التقارير المالية"
         currentRoute == AppRoutes.AI_ASSISTANT -> "المساعد الذكي"
         currentRoute == AppRoutes.ALERTS -> "التنبيهات المالية"
+        currentRoute == AppRoutes.PO_EVENTS_HUB -> "أوامر الشراء والفعاليات"
         currentRoute == AppRoutes.SETTINGS -> "الإعدادات والمزامنة"
         else -> "المدير المالي الذكي"
     }
@@ -389,7 +431,7 @@ private fun AuthenticatedFinanceApp(
                                     TopDestination.DEBTS -> AppRoutes.debts(0)
                                     else -> dest.baseRoute
                                 }
-                                navigateTop(target)
+                                navigateToRoute(target)
                             },
                             icon = { Icon(dest.icon, contentDescription = dest.titleAr) },
                             label = { Text(dest.titleAr, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -409,10 +451,10 @@ private fun AuthenticatedFinanceApp(
                             title = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    if (isTopLevel) {
-                                        CrispCompanyLogo(size = 32.dp)
+                                    if (currentRoute == AppRoutes.DASHBOARD) {
+                                        CrispCompanyLogo(size = FinanceDimens.TopBarLogoSize)
                                     }
                                     Text(
                                         text = pageTitle,
@@ -425,26 +467,62 @@ private fun AuthenticatedFinanceApp(
                                 }
                             },
                             navigationIcon = {
-                                if (!isTopLevel) {
+                                Row(
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Surface(
-                                        onClick = {
-                                            clearImeFocus()
-                                            navController.popBackStack()
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = Color.White.copy(alpha = 0.08f),
-                                        border = BorderStroke(1.dp, NeonOutline),
+                                        onClick = { goBackInHistory() },
+                                        enabled = canGoBack,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (canGoBack) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.03f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (canGoBack) ElectricBlue.copy(alpha = 0.55f) else NeonOutline.copy(alpha = 0.35f)
+                                        ),
                                         modifier = Modifier
-                                            .padding(start = 6.dp)
-                                            .size(40.dp)
-                                            .neonOutwardPop(ElectricBlue, cornerRadius = 12.dp, elevation = 6.dp)
-                                            .testTag("top_back_btn")
+                                            .size(FinanceDimens.TopBarButtonSize)
+                                            .then(
+                                                if (canGoBack) {
+                                                    Modifier.neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 4.dp)
+                                                } else Modifier
+                                            )
+                                            .testTag("nav_history_back_btn")
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                                contentDescription = "رجوع",
-                                                tint = NeonTextPrimary
+                                                contentDescription = "رجوع للقائمة السابقة",
+                                                tint = if (canGoBack) NeonTextPrimary else NeonTextSecondary.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(FinanceDimens.TopBarIconSize)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { goForwardInHistory() },
+                                        enabled = canGoForward,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (canGoForward) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.03f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (canGoForward) ElectricBlue.copy(alpha = 0.55f) else NeonOutline.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier
+                                            .size(FinanceDimens.TopBarButtonSize)
+                                            .then(
+                                                if (canGoForward) {
+                                                    Modifier.neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 4.dp)
+                                                } else Modifier
+                                            )
+                                            .testTag("nav_history_forward_btn")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                contentDescription = "العودة للقائمة التالية",
+                                                tint = if (canGoForward) ElectricBlue else NeonTextSecondary.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(FinanceDimens.TopBarIconSize)
                                             )
                                         }
                                     }
@@ -454,20 +532,17 @@ private fun AuthenticatedFinanceApp(
                                 SyncStatusBadge(
                                     syncStatus = syncStatus,
                                     onClick = { viewModel.triggerManualSync() },
-                                    modifier = Modifier.padding(end = 6.dp)
+                                    modifier = Modifier.padding(end = 4.dp)
                                 )
                                 Surface(
-                                    onClick = {
-                                        clearImeFocus()
-                                        navController.navigate(AppRoutes.AI_ASSISTANT) { launchSingleTop = true }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = { navigateToRoute(AppRoutes.AI_ASSISTANT) },
+                                    shape = RoundedCornerShape(10.dp),
                                     color = ElectricBlue.copy(alpha = 0.16f),
                                     border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
                                     modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .size(40.dp)
-                                        .neonOutwardPop(ElectricBlue, cornerRadius = 12.dp, elevation = 6.dp)
+                                        .padding(end = 4.dp)
+                                        .size(FinanceDimens.TopBarButtonSize)
+                                        .neonOutwardPop(ElectricBlue, cornerRadius = 10.dp, elevation = 4.dp)
                                         .testTag("top_ai_btn")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -475,22 +550,19 @@ private fun AuthenticatedFinanceApp(
                                             imageVector = Icons.Default.AutoAwesome,
                                             contentDescription = "المساعد الذكي",
                                             tint = ElectricBlue,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(FinanceDimens.TopBarIconSize)
                                         )
                                     }
                                 }
                                 Surface(
-                                    onClick = {
-                                        clearImeFocus()
-                                        navController.navigate(AppRoutes.ALERTS) { launchSingleTop = true }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = { navigateToRoute(AppRoutes.ALERTS) },
+                                    shape = RoundedCornerShape(10.dp),
                                     color = RoyalPurple.copy(alpha = 0.18f),
                                     border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.65f)),
                                     modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .size(40.dp)
-                                        .neonOutwardPop(RoyalPurple, cornerRadius = 12.dp, elevation = 6.dp)
+                                        .padding(end = 6.dp)
+                                        .size(FinanceDimens.TopBarButtonSize)
+                                        .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 4.dp)
                                         .testTag("top_alerts_btn")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -498,7 +570,11 @@ private fun AuthenticatedFinanceApp(
                                             badge = {
                                                 if (bundle.alerts.isNotEmpty()) {
                                                     Badge(containerColor = LossRed) {
-                                                        Text(bundle.alerts.size.toString(), color = Color.White)
+                                                        Text(
+                                                            bundle.alerts.size.toString(),
+                                                            color = Color.White,
+                                                            style = MaterialTheme.typography.labelSmall
+                                                        )
                                                     }
                                                 }
                                             }
@@ -507,7 +583,7 @@ private fun AuthenticatedFinanceApp(
                                                 imageVector = Icons.Default.NotificationsActive,
                                                 contentDescription = "التنبيهات المالية",
                                                 tint = RoyalPurple,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(FinanceDimens.TopBarIconSize)
                                             )
                                         }
                                     }
@@ -570,7 +646,7 @@ private fun AuthenticatedFinanceApp(
                                             else -> dest.baseRoute
                                         }
                                         Surface(
-                                            onClick = { navigateTop(target) },
+                                            onClick = { navigateToRoute(target) },
                                             shape = RoundedCornerShape(14.dp),
                                             color = if (selected) RoyalPurple.copy(alpha = 0.24f) else Color.Transparent,
                                             border = if (selected) BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.45f)) else null,
@@ -644,7 +720,7 @@ private fun AuthenticatedFinanceApp(
                                     color = LossRed
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Button(onClick = { navController.navigate(AppRoutes.SETTINGS) }) {
+                                Button(onClick = { navigateToRoute(AppRoutes.SETTINGS) }) {
                                     Text("فتح الإعدادات أو النسخ الاحتياطي")
                                 }
                             }
@@ -664,11 +740,11 @@ private fun AuthenticatedFinanceApp(
                                         DashboardScreen(
                                             bundle = state.data,
                                             onOpenInitialInventory = { showInitialInventoryDialog = true },
-                                            onAddTransaction = { navController.navigate(AppRoutes.transactions(openAdd = true)) },
-                                            onOpenDebts = { navController.navigate(AppRoutes.debts(tab = 0)) },
-                                            onOpenAiAssistant = { navController.navigate(AppRoutes.AI_ASSISTANT) },
-                                            onOpenAlerts = { navController.navigate(AppRoutes.ALERTS) },
-                                            onOpenCostControl = { navController.navigate(AppRoutes.COST_CONTROL) }
+                                            onAddTransaction = { navigateToRoute(AppRoutes.transactions(openAdd = true)) },
+                                            onOpenDebts = { navigateToRoute(AppRoutes.debts(tab = 0)) },
+                                            onOpenAiAssistant = { navigateToRoute(AppRoutes.AI_ASSISTANT) },
+                                            onOpenAlerts = { navigateToRoute(AppRoutes.ALERTS) },
+                                            onOpenCostControl = { navigateToRoute(AppRoutes.COST_CONTROL) }
                                         )
                                     }
                                 }
@@ -720,9 +796,7 @@ private fun AuthenticatedFinanceApp(
                                     Box(modifier = Modifier.fillMaxSize().testTag("screen_sections")) {
                                         AllSectionsHubScreen(
                                             bundle = state.data,
-                                            onNavigate = { route ->
-                                                navController.navigate(route) { launchSingleTop = true }
-                                            },
+                                            onNavigate = { route -> navigateToRoute(route) },
                                             onOpenInitialInventory = { showInitialInventoryDialog = true }
                                         )
                                     }
@@ -775,14 +849,17 @@ private fun AuthenticatedFinanceApp(
                                 composable(AppRoutes.AI_ASSISTANT) {
                                     AiAssistantScreen(
                                         bundle = state.data,
-                                        viewModel = viewModel
+                                        viewModel = viewModel,
+                                        onOpenFilteredTransactions = {
+                                            navigateToRoute(AppRoutes.transactions(openAdd = false))
+                                        }
                                     )
                                 }
 
                                 composable(AppRoutes.ALERTS) {
                                     AlertsScreen(
                                         bundle = state.data,
-                                        onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) }
+                                        onOpenSettings = { navigateToRoute(AppRoutes.SETTINGS) }
                                     )
                                 }
 
@@ -884,6 +961,13 @@ private fun AllSectionsHubScreen(
                 tint = if (bundle.alerts.isNotEmpty()) LossRed else ProfitGreen
             ),
             HubSectionCard(
+                route = AppRoutes.PO_EVENTS_HUB,
+                title = "أوامر الشراء والفعاليات",
+                subtitle = "${bundle.poEvents.size} أمر وشحن وإعاشة",
+                icon = Icons.Default.Assignment,
+                tint = BrightGold
+            ),
+            HubSectionCard(
                 route = AppRoutes.SETTINGS,
                 title = "الإعدادات والمزامنة",
                 subtitle = "النسخ، الأمان، التوزيع، التدقيق",
@@ -894,7 +978,7 @@ private fun AllSectionsHubScreen(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 152.dp),
+        columns = GridCells.Adaptive(minSize = 104.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = FinanceDimens.ScreenHorizontalPadding, vertical = FinanceDimens.ScreenVerticalPadding),
         horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap),
@@ -910,19 +994,19 @@ private fun AllSectionsHubScreen(
                 onClick = { onNavigate(item.route) }
             ) {
                 Column(
-                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     NeonIconBadge(
                         icon = item.icon,
                         tint = item.tint,
-                        size = FinanceDimens.CardIconContainerSize,
-                        iconSize = FinanceDimens.CardIconSize,
-                        cornerRadius = FinanceDimens.CardIconCornerRadius
+                        size = 28.dp,
+                        iconSize = 14.dp,
+                        cornerRadius = 8.dp
                     )
                     Text(
                         text = item.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = NeonTextPrimary,
                         maxLines = 1,
@@ -932,7 +1016,7 @@ private fun AllSectionsHubScreen(
                         text = item.subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonTextSecondary,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -948,29 +1032,29 @@ private fun AllSectionsHubScreen(
                 onClick = onOpenInitialInventory
             ) {
                 Column(
-                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     NeonIconBadge(
                         icon = Icons.Default.AccountBalance,
                         tint = BrightGold,
-                        size = FinanceDimens.CardIconContainerSize,
-                        iconSize = FinanceDimens.CardIconSize,
-                        cornerRadius = FinanceDimens.CardIconCornerRadius
+                        size = 28.dp,
+                        iconSize = 14.dp,
+                        cornerRadius = 8.dp
                     )
                     Text(
-                        text = "معالج الجرد الأولي",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "معالج الجرد",
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = BrightGold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "إدخال الخزائن والأصول والديون من الصفر",
+                        text = "إدخال الخزائن والديون",
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonTextSecondary,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

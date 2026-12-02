@@ -98,4 +98,47 @@ class BottomNavNavigationRobolectricTest {
             composeTestRule.onNodeWithTag("screen_sections").assertDoesNotExist()
         }
     }
+
+    @Test
+    fun `back and forward history buttons navigate chronologically across visited screens`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeTestRule.waitUntil(timeoutMillis = 15_000L) {
+                composeTestRule.onAllNodesWithTag("screen_dashboard").fetchSemanticsNodes().isNotEmpty() &&
+                    composeTestRule.onAllNodesWithTag("nav_history_back_btn").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Visit Transactions -> Debts
+            composeTestRule.onNodeWithTag("nav_transactions").performClick()
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule.onAllNodesWithTag("screen_transactions").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeTestRule.onNodeWithTag("nav_debts").performClick()
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule.onAllNodesWithTag("screen_debts").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Back -> Transactions
+            composeTestRule.onNodeWithTag("nav_history_back_btn").performClick()
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule.onAllNodesWithTag("screen_transactions").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithTag("screen_transactions").assertIsDisplayed()
+
+            // Back -> Dashboard
+            composeTestRule.onNodeWithTag("nav_history_back_btn").performClick()
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule.onAllNodesWithTag("screen_dashboard").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithTag("screen_dashboard").assertIsDisplayed()
+
+            // Forward -> Transactions
+            composeTestRule.onNodeWithTag("nav_history_forward_btn").performClick()
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule.onAllNodesWithTag("screen_transactions").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithTag("screen_transactions").assertIsDisplayed()
+        }
+    }
 }
+

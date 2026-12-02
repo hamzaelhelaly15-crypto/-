@@ -5,6 +5,7 @@ import com.example.core.MoneyMath
 import com.example.data.model.ContactRecord
 import com.example.data.model.ContactType
 import com.example.data.model.FinancialAccount
+import com.example.data.model.FinancialScope
 import com.example.data.model.InventoryItem
 import com.example.data.model.RecipeRecord
 import com.example.data.model.TransactionRecord
@@ -17,6 +18,7 @@ import com.example.domain.FinancialEngine
 import com.example.domain.ProjectFinancialSummary
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -39,7 +41,39 @@ data class ParsedVoiceTransaction(
     val accountHint: String?
 )
 
-class AiFinancialAssistantService {
+data class AiConversationTurn(
+    val fromUser: Boolean,
+    val text: String
+)
+
+enum class AiInteractiveIntentType {
+    CHAT_OR_ANALYSIS,
+    CREATE_TRANSACTION,
+    CREATE_LIABILITY,
+    PAY_LIABILITY,
+    EDIT_TRANSACTION,
+    DELETE_TRANSACTION
+}
+
+data class AiInteractiveIntentResult(
+    val intentType: AiInteractiveIntentType,
+    val txType: String = "EXPENSE",
+    val scope: String = "COMPANY",
+    val amountMinor: Long? = null,
+    val currency: String = "EGP",
+    val category: String = "",
+    val description: String = "",
+    val creditorName: String = "",
+    val liabilityCategory: String = "COMPANY_DEBT",
+    val paymentMethod: String = "CASH",
+    val accountHint: String? = null,
+    val projectHint: String? = null,
+    val targetTxNumber: String? = null,
+    val useLatestTx: Boolean = false,
+    val assistantMessage: String = ""
+)
+
+open class AiFinancialAssistantService {
     private val chatModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
@@ -47,12 +81,13 @@ class AiFinancialAssistantService {
                 text(
                     """
                     أنت "المساعد المالي التنفيذي الذكي" للمالك والمدير التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
+                    أنت ذكاء اصطناعي تفاعلي كامل تفهم العربية الفصحى واللهجة المصرية وتتابع سياق المحادثة عبر الرسائل المتتالية.
                     قواعد صارمة:
-                    1. التزم دائماً باللغة العربية الواضحة والاحترافية، مع دعم المصطلحات المصرية عند الحاجة.
-                    2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق (المقروءة مباشرة من قاعدة البيانات). إذا كانت السجلات فارغة أو ينقصها بيان، صرّح بذلك بوضوح واذكر المعلومة الناقصة.
-                    3. لا تخترع أبداً أي أرصدة أو معاملات أو أسعار صرف أو أرقام غير موجودة في البيانات.
-                    4. اشرح طريقة احتساب الأرقام، وميّز بوضوح بين (الحقائق المسجلة) و(التقديرات والتوصيات).
-                    5. لا تدّعِ أبداً تنفيذ أي عملية حفظ أو تعديل أو حذف أو تحويل من تلقاء نفسك؛ التنفيذ يتم حصراً عبر محرك الأوامر بعد تأكيد المالك.
+                    1. تفاعل بأسلوب طبيعي، ذكي، ومباشر مع المالك، وواصل السياق من الرسائل السابقة عند المتابعة أو الاستفسار.
+                    2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق (المقروءة مباشرة من قاعدة البيانات). إذا كانت السجلات فارغة أو ينقصها بيان، صرّح بذلك بوضوح واطلب استكمال المعلومة الناقصة.
+                    3. لا تخترع أبداً أي أرصدة أو معاملات أو أسعار صرف أو أرقام غير موجودة في السجلات.
+                    4. اشرح طريقة احتساب الأرقام، وميّز بوضوح بين (الحقائق المسجلة) و(التقديرات والتوصيات الاستشارية).
+                    5. لا تدّعِ أبداً تنفيذ أي عملية حفظ أو تعديل أو حذف أو تحويل من تلقاء نفسك؛ جميع التعديلات المالية تُعرض كبطاقة تأكيد صريحة للمالك قبل حفظها.
                     """.trimIndent()
                 )
             }
@@ -88,12 +123,154 @@ class AiFinancialAssistantService {
         optionalProperties = listOf("projectHint", "accountHint")
     )
 
+    private val interactiveIntentSchema = Schema.obj(
+        properties = mapOf(
+            "intentType" to Schema.enumeration(
+                values = listOf(
+                    "CHAT_OR_ANALYSIS",
+                    "CREATE_TRANSACTION",
+                    "CREATE_LIABILITY",
+                    "PAY_LIABILITY",
+                    "EDIT_TRANSACTION",
+                    "DELETE_TRANSACTION"
+                ),
+                description = "نية المستخدم من الرسالة مع مراعاة سياق المحادثة"
+            ),
+            "txType" to Schema.enumeration(
+                values = listOf(
+                    "INCOME", "EXPENSE", "COLLECTION", "SUPPLIER_PAYMENT",
+                    "CUSTOMER_PAYMENT", "CASH_DEPOSIT", "CASH_WITHDRAWAL",
+                    "INTERNAL_TRANSFER", "OWNER_CONTRIBUTION", "OWNER_WITHDRAWAL",
+                    "LOAN_RECEIVED", "LOAN_REPAYMENT", "REFUND", "ADJUSTMENT"
+                ),
+                description = "نوع المعاملة إذا كانت نية إنشاء معاملة",
+                nullable = true
+            ),
+            "scope" to Schema.enumeration(
+                values = listOf("COMPANY", "PERSONAL"),
+                description = "حسابات الشركة أم الحساب الشخصي",
+                nullable = true
+            ),
+            "amount" to Schema.double(description = "المبلغ الرقمي المستخرج إن وجد، وإلا null", nullable = true),
+            "currency" to Schema.string(description = "العملة مثل EGP أو USD أو SAR", nullable = true),
+            "category" to Schema.string(description = "التصنيف بالعربية", nullable = true),
+            "description" to Schema.string(description = "البيان أو الوصف المستخرج", nullable = true),
+            "creditorName" to Schema.string(description = "اسم الدائن أو المستفيد أو المورد إن وجد", nullable = true),
+            "liabilityCategory" to Schema.enumeration(
+                values = listOf(
+                    "COMPANY_DEBT", "PERSONAL_DEBT", "SUPPLIER_BALANCE",
+                    "OUTSTANDING_CHECK", "PROMISSORY_NOTE", "BANK_LOAN",
+                    "INSTALLMENT", "RENT", "SALARIES", "TAXES_GOV"
+                ),
+                description = "فئة الالتزام المالي إن كان CREATE_LIABILITY",
+                nullable = true
+            ),
+            "paymentMethod" to Schema.enumeration(
+                values = listOf("CASH", "BANK_TRANSFER", "CHECK", "WALLET", "CARD", "PROMISSORY_NOTE", "OTHER"),
+                description = "وسيلة الدفع",
+                nullable = true
+            ),
+            "accountHint" to Schema.string(description = "اسم أو نوع الحساب المذكور مثل بنك أو خزينة أو محفظة", nullable = true),
+            "projectHint" to Schema.string(description = "اسم المشروع المذكور إن وجد", nullable = true),
+            "targetTxNumber" to Schema.string(description = "رقم القيد مثل TX-0001 إن ذُكر", nullable = true),
+            "useLatestTx" to Schema.boolean(description = "هل يشير المستخدم إلى آخر معاملة؟", nullable = true),
+            "assistantMessage" to Schema.string(description = "رد تفاعلي موجز ومساعد بالعربية إذا كان هناك بيان ناقص أو ملاحظة تمهيدية")
+        ),
+        optionalProperties = listOf(
+            "txType", "scope", "amount", "currency", "category", "description",
+            "creditorName", "liabilityCategory", "paymentMethod", "accountHint",
+            "projectHint", "targetTxNumber", "useLatestTx"
+        )
+    )
+
     private val extractionModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = txExtractionSchema
+            }
+        )
+    }
+
+    private val interactiveRoutingModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = interactiveIntentSchema
+            }
+        )
+    }
+
+    private val reportAnalysisSchema = Schema.obj(
+        properties = mapOf(
+            "executiveSummaryAr" to Schema.string(
+                description = "ملخص تحليلي دقيق بالعربية يوضح الموقف المالي للمالك من التقرير (ليا / عليا / واخد / صافي الموقف)"
+            ),
+            "ownerNamesDetected" to Schema.array(
+                items = Schema.string(description = "اسم أو صفة المالك في التقرير مثل أنا أو الشركة"),
+                description = "أسماء المالك أو كياناته المكتشفة داخل التقرير"
+            ),
+            "entries" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "fromParty" to Schema.string(description = "الطرف الدافع أو المُعطي"),
+                        "toParty" to Schema.string(description = "الطرف المستلم أو الآخذ"),
+                        "description" to Schema.string(description = "نص البند أو الوصف كما ورد بالتقرير"),
+                        "amount" to Schema.double(description = "القيمة الرقمية للمبلغ كما وردت دون اختراع"),
+                        "currency" to Schema.string(description = "رمز العملة مثل EGP أو USD أو SAR"),
+                        "ownerRelation" to Schema.enumeration(
+                            values = listOf("FOR_ME", "ON_ME", "TAKEN", "THIRD_PARTY"),
+                            description = "موقف المالك: FOR_ME (لي عند الغير)، ON_ME (عليّ للغير)، TAKEN (مقبوض/واخد)، THIRD_PARTY (بين أطراف أخرى)"
+                        ),
+                        "suggestedScope" to Schema.enumeration(
+                            values = listOf("COMPANY", "PERSONAL"),
+                            description = "النطاق المقترح COMPANY للشركة أو PERSONAL للشخصي"
+                        ),
+                        "suggestedTxType" to Schema.enumeration(
+                            values = listOf(
+                                "INCOME", "EXPENSE", "COLLECTION", "SUPPLIER_PAYMENT",
+                                "CUSTOMER_PAYMENT", "INTERNAL_TRANSFER", "LOAN_RECEIVED", "LOAN_REPAYMENT"
+                            ),
+                            description = "نوع القيد المقترح إن أراد المالك ترحيله"
+                        ),
+                        "dateHint" to Schema.string(description = "التاريخ المذكور بالبند إن وجد", nullable = true),
+                        "notes" to Schema.string(description = "ملاحظة توضيحية قصيرة", nullable = true)
+                    ),
+                    optionalProperties = listOf("dateHint", "notes")
+                ),
+                description = "قائمة جميع البنود المالية المستخرجة من التقرير"
+            ),
+            "missingOrUnclearLines" to Schema.array(
+                items = Schema.string(description = "أي سطر غامض أو ينقصه مبلغ أو طرف واضح"),
+                description = "أسطر غير مكتملة أو تحتاج توضيحاً من المالك"
+            )
+        )
+    )
+
+    private val reportAnalysisModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = reportAnalysisSchema
+            },
+            systemInstruction = content {
+                text(
+                    """
+                    أنت محلل تقارير ومراجعات مالية محترف للمالك والمدير التنفيذي.
+                    مهمتك قراءة أي ملف أو تقرير بأي صيغة أو أسلوب كتابة (مثل: "فلان ادى فلان كذا"، جداول، رسائل واتساب، كشوف يدوية، فواتير، صور أو PDF).
+                    قواعد صارمة:
+                    1. استخرج كل بند مالي كما هو دون اختراع أي أرقام أو تواريخ غير موجودة في الملف.
+                    2. حدد موقف المالك لكل بند بدقة:
+                       - FOR_ME: مال للمالك عند غيره (لي / مستحق لي / أخذ مني ولم يسدد).
+                       - ON_ME: التزام على المالك للغير (عليّ / مطلوب مني / سدد عني).
+                       - TAKEN: مبلغ قبضه أو استلمه المالك بالفعل (واخد / قبضت / استلمت).
+                       - THIRD_PARTY: حركة بين طرفين آخرين غير المالك مباشرة (مثل فلان ادى فلان).
+                    3. أضف أي سطر يفتقد رقماً أو غير واضح داخل missingOrUnclearLines ولا تخمّن رقمه.
+                    """.trimIndent()
+                )
             }
         )
     }
@@ -175,19 +352,31 @@ class AiFinancialAssistantService {
         return sb.toString()
     }
 
-    fun streamFinancialAnswer(
+    open fun streamFinancialAnswer(
         question: String,
-        financialContext: String
+        financialContext: String,
+        history: List<AiConversationTurn> = emptyList()
     ): Flow<String> = flow {
+        val chatHistory: List<Content> = history
+            .filter { it.text.isNotBlank() }
+            .takeLast(14)
+            .map { turn ->
+                content(role = if (turn.fromUser) "user" else "model") {
+                    text(turn.text)
+                }
+            }
+
         val prompt = """
             $financialContext
 
-            === سؤال المالك ===
+            === رسالة المالك الحالية ===
             $question
         """.trimIndent()
+
         val acc = StringBuilder()
         withTimeout(60_000L) {
-            chatModel.generateContentStream(prompt).collect { chunk ->
+            val chat = chatModel.startChat(history = chatHistory)
+            chat.sendMessageStream(prompt).collect { chunk ->
                 val part = chunk.text.orEmpty()
                 if (part.isNotEmpty()) {
                     acc.append(part)
@@ -197,6 +386,83 @@ class AiFinancialAssistantService {
         }
         if (acc.isBlank()) {
             throw IllegalStateException("لم يُرجع المساعد الذكي استجابة نصية.")
+        }
+    }
+
+    open suspend fun analyzeConversationalCommand(
+        userPrompt: String,
+        history: List<AiConversationTurn>,
+        financialContext: String
+    ): AiInteractiveIntentResult {
+        val recentTurnsText = history
+            .takeLast(6)
+            .joinToString("\n") { turn ->
+                val role = if (turn.fromUser) "المالك" else "المساعد"
+                "$role: ${turn.text.take(280)}"
+            }
+            .ifBlank { "بداية محادثة جديدة." }
+
+        return try {
+            val response = withTimeout(30_000L) {
+                interactiveRoutingModel.generateContent(
+                    """
+                    أنت محلل النوايا التفاعلي لتطبيق محاسبي عربي حقيقي.
+                    حدّد نية المالك من الرسالة التالية مع مراعاة سياق المحادثة والحقائق الفعلية فقط:
+                    - إذا كانت تحية، سؤالاً استشارياً، استفساراً مالياً تحليلياً، أو متابعة لموضوع: اختر CHAT_OR_ANALYSIS.
+                    - إذا أراد تسجيل إيراد أو مصروف أو تحصيل أو سداد مورد أو تحويل: اختر CREATE_TRANSACTION واستخرج الحقول بدقة (لا تخترع مبلغاً غير مذكور).
+                    - إذا أراد تسجيل دين أو التزام أو قسط أو شيك أو كمبيالة: اختر CREATE_LIABILITY.
+                    - إذا أراد سداد دين أو قسط قائم: اختر PAY_LIABILITY.
+                    - إذا أراد تعديل أو حذف معاملة: اختر EDIT_TRANSACTION أو DELETE_TRANSACTION.
+
+                    سياق المحادثة الأخير:
+                    $recentTurnsText
+
+                    ملخص قاعدة البيانات الحالي:
+                    ${financialContext.take(1800)}
+
+                    رسالة المالك الحالية:
+                    "$userPrompt"
+                    """.trimIndent()
+                )
+            }
+            val rawJson = response.text ?: return AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+            val obj = JSONObject(rawJson)
+            val intentType = runCatching {
+                AiInteractiveIntentType.valueOf(obj.optString("intentType", "CHAT_OR_ANALYSIS"))
+            }.getOrDefault(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+
+            val amountMinor = if (obj.has("amount") && !obj.isNull("amount")) {
+                val amtVal = obj.optDouble("amount", Double.NaN)
+                if (!amtVal.isNaN() && amtVal > 0.0) MoneyMath.parseToMinor(amtVal.toString()) else null
+            } else {
+                null
+            }
+
+            AiInteractiveIntentResult(
+                intentType = intentType,
+                txType = obj.optString("txType", "EXPENSE").ifBlank { "EXPENSE" },
+                scope = obj.optString("scope", "COMPANY").ifBlank { "COMPANY" },
+                amountMinor = amountMinor,
+                currency = obj.optString("currency", "EGP").ifBlank { "EGP" },
+                category = obj.optString("category", "").trim(),
+                description = obj.optString("description", "").trim(),
+                creditorName = obj.optString("creditorName", "").trim(),
+                liabilityCategory = obj.optString("liabilityCategory", "COMPANY_DEBT").ifBlank { "COMPANY_DEBT" },
+                paymentMethod = obj.optString("paymentMethod", "CASH").ifBlank { "CASH" },
+                accountHint = obj.optString("accountHint").takeIf { it.isNotBlank() && it != "null" },
+                projectHint = obj.optString("projectHint").takeIf { it.isNotBlank() && it != "null" },
+                targetTxNumber = obj.optString("targetTxNumber").takeIf { it.isNotBlank() && it != "null" },
+                useLatestTx = obj.optBoolean("useLatestTx", false),
+                assistantMessage = obj.optString("assistantMessage", "").trim()
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.w("AiAssistant", "Interactive intent analysis timed out; falling back to streaming chat", e)
+            AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("AiAssistant", "Interactive intent analysis unavailable; falling back to streaming chat", e)
+            AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
         }
     }
 
@@ -232,5 +498,121 @@ class AiFinancialAssistantService {
         } catch (e: CancellationException) {
             throw e
         }
+    }
+
+    open suspend fun analyzeAttachedReport(
+        file: AttachedReportFile,
+        userInstruction: String,
+        financialContext: String,
+        ownerNames: List<String>
+    ): ReportAnalysisResult {
+        val ownerAliasDesc = ownerNames.filter { it.isNotBlank() }.distinct().joinToString("، ")
+            .ifBlank { "المالك، أنا، الشركة الوطنية" }
+
+        val promptText = buildString {
+            appendLine("اسم الملف المرفق: ${file.displayName} (النوع: ${file.mimeType})")
+            appendLine("الأسماء والصفات الدالة على المالك: $ownerAliasDesc")
+            if (userInstruction.isNotBlank()) {
+                appendLine("طلب المالك الخاص بهذا التقرير: $userInstruction")
+            }
+            if (!file.readNote.isNullOrBlank()) {
+                appendLine("ملاحظة قراءة الملف: ${file.readNote}")
+            }
+            appendLine()
+            appendLine("=== مرجع الحسابات الفعلية في النظام (للمطابقة فقط دون تعديل) ===")
+            appendLine(financialContext.take(2200))
+            if (!file.extractedText.isNullOrBlank()) {
+                appendLine()
+                appendLine("=== محتوى التقرير المستخرج ===")
+                appendLine(file.extractedText.take(60_000))
+            }
+        }
+
+        val inputContent = content {
+            val inlineBytes = file.inlineBytes
+            val inlineMime = file.inlineMimeType ?: file.mimeType
+            if (inlineBytes != null && inlineBytes.isNotEmpty()) {
+                inlineData(inlineBytes, inlineMime)
+            }
+            text(promptText)
+        }
+
+        val response = withTimeout(60_000L) {
+            reportAnalysisModel.generateContent(inputContent)
+        }
+
+        val rawJson = response.text ?: throw IllegalStateException("لم يُرجع الذكاء الاصطناعي نتيجة تحليل للتقرير.")
+        val root = JSONObject(rawJson)
+
+        val summaryAr = root.optString("executiveSummaryAr", "").trim()
+
+        val detectedOwners = mutableListOf<String>().apply {
+            addAll(ownerNames)
+            val arr = root.optJSONArray("ownerNamesDetected")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim()
+                    if (item.isNotBlank()) add(item)
+                }
+            }
+        }.distinct()
+
+        val parsedEntries = mutableListOf<ReportExtractedEntry>()
+        val entriesArr = root.optJSONArray("entries")
+        if (entriesArr != null) {
+            for (i in 0 until entriesArr.length()) {
+                val obj = entriesArr.optJSONObject(i) ?: continue
+                val amtDouble = obj.optDouble("amount", 0.0)
+                val amtMinor = if (!amtDouble.isNaN() && amtDouble > 0.0) {
+                    MoneyMath.parseToMinor(amtDouble.toString()) ?: 0L
+                } else {
+                    0L
+                }
+                val relation = runCatching {
+                    OwnerReportRelation.valueOf(obj.optString("ownerRelation", "THIRD_PARTY"))
+                }.getOrDefault(OwnerReportRelation.THIRD_PARTY)
+
+                val scope = runCatching {
+                    FinancialScope.valueOf(obj.optString("suggestedScope", "COMPANY"))
+                }.getOrDefault(FinancialScope.COMPANY)
+
+                val txType = runCatching {
+                    TransactionType.valueOf(obj.optString("suggestedTxType", "EXPENSE"))
+                }.getOrDefault(TransactionType.EXPENSE)
+
+                parsedEntries.add(
+                    ReportExtractedEntry(
+                        fromParty = obj.optString("fromParty", "غير محدد").ifBlank { "غير محدد" },
+                        toParty = obj.optString("toParty", "غير محدد").ifBlank { "غير محدد" },
+                        description = obj.optString("description", "").trim(),
+                        amountMinor = amtMinor,
+                        currency = obj.optString("currency", "EGP").ifBlank { "EGP" },
+                        ownerRelation = relation,
+                        suggestedScope = scope,
+                        suggestedTxType = txType,
+                        dateHint = obj.optString("dateHint").takeIf { it.isNotBlank() && it != "null" },
+                        notes = obj.optString("notes").takeIf { it != "null" }.orEmpty()
+                    )
+                )
+            }
+        }
+
+        val unclearLines = mutableListOf<String>()
+        val unclearArr = root.optJSONArray("missingOrUnclearLines")
+        if (unclearArr != null) {
+            for (i in 0 until unclearArr.length()) {
+                val item = unclearArr.optString(i).trim()
+                if (item.isNotBlank()) unclearLines.add(item)
+            }
+        }
+
+        return ReportAnalyzerEngine.buildAnalysisResult(
+            sourceFileName = file.displayName,
+            sourceMimeType = file.mimeType,
+            ownerNames = detectedOwners,
+            executiveSummaryAr = summaryAr,
+            entries = parsedEntries,
+            missingOrUnclearLines = unclearLines
+        )
     }
 }

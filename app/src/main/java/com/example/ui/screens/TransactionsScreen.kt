@@ -22,8 +22,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -56,6 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.ReportAnalyzerEngine
 import com.example.core.MoneyMath
 import com.example.data.model.ContactRecord
 import com.example.data.model.FinancialAccount
@@ -99,6 +103,8 @@ fun TransactionsScreen(
     viewModel: FinanceViewModel,
     openEditorInitially: Boolean = false
 ) {
+    val activeReportFilter by viewModel.activeAccountReportFilter.collectAsStateWithLifecycle()
+    val activeReportAnalysis by viewModel.activeReportAnalysis.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var scopeFilter by remember { mutableStateOf<TxScope?>(null) }
     var typeFilter by remember { mutableStateOf(TxTypeFilter.ALL) }
@@ -106,7 +112,7 @@ fun TransactionsScreen(
     var editingTx by remember { mutableStateOf<TransactionRecord?>(null) }
     var deletingTx by remember { mutableStateOf<TransactionRecord?>(null) }
 
-    val filtered = remember(bundle.transactions, searchQuery, scopeFilter, typeFilter) {
+    val filtered = remember(bundle.transactions, searchQuery, scopeFilter, typeFilter, activeReportFilter) {
         bundle.transactions.filter { tx ->
             val matchScope = scopeFilter == null || tx.scope == scopeFilter?.name
             val parsedType = TransactionType.safeValueOf(tx.txType)
@@ -124,7 +130,10 @@ fun TransactionsScreen(
                 tx.accountName.contains(q, ignoreCase = true) ||
                 (tx.projectName?.contains(q, ignoreCase = true) == true) ||
                 (tx.contactName?.contains(q, ignoreCase = true) == true)
-            matchScope && matchType && matchSearch
+            val matchReport = activeReportFilter?.let { filter ->
+                ReportAnalyzerEngine.matchesAccountTransaction(tx, filter)
+            } ?: true
+            matchScope && matchType && matchSearch && matchReport
         }
     }
 
@@ -192,6 +201,52 @@ fun TransactionsScreen(
             }
         }
 
+        activeReportFilter?.let { reportFilter ->
+            item {
+                Surface(
+                    color = ElectricBlue.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(FinanceDimens.CardCornerRadius),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("active_report_filter_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.FilterList, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "فلتر التقرير المفعّل: ${reportFilter.summaryLabel} (${activeFiltered.size} مطابقة)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeonTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { viewModel.clearAccountReportFilter() },
+                            modifier = Modifier.testTag("clear_report_filter_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = BrightGold, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text("إلغاء", color = BrightGold)
+                        }
+                    }
+                }
+            }
+        } ?: activeReportAnalysis?.let { analysis ->
+            item {
+                FilterChip(
+                    selected = false,
+                    onClick = { viewModel.applyReportFilterToAccount() },
+                    leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("تطبيق فلتر آخر تقرير (${analysis.sourceFileName})", maxLines = 1) }
+                )
+            }
+        }
+
         // Compact KPI Summary + Real Canvas Indicator Chart (only computed from live entries)
         item {
             NeonGlassCard(
@@ -201,23 +256,23 @@ fun TransactionsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
                             color = Color.White.copy(alpha = 0.05f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.28f)),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(0.85f)
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(7.dp)) {
                                 Text("القيود", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
                                 Text(
                                     activeFiltered.size.toString(),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = ElectricBlue,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -225,15 +280,15 @@ fun TransactionsScreen(
                         }
                         Surface(
                             color = Color.White.copy(alpha = 0.05f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, ProfitGreen.copy(alpha = 0.30f)),
                             modifier = Modifier.weight(1.3f)
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(7.dp)) {
                                 Text("الإيرادات", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
                                 Text(
                                     MoneyMath.formatMoney(totalIncomeMinor),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = ProfitGreen,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -243,15 +298,15 @@ fun TransactionsScreen(
                         }
                         Surface(
                             color = Color.White.copy(alpha = 0.05f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, LossRed.copy(alpha = 0.30f)),
                             modifier = Modifier.weight(1.3f)
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(7.dp)) {
                                 Text("المصروفات", style = MaterialTheme.typography.labelSmall, color = NeonTextSecondary)
                                 Text(
                                     MoneyMath.formatMoney(totalExpenseMinor),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = LossRed,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -318,10 +373,10 @@ fun TransactionsScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 label = { Text("بحث بالوصف، رقم القيد، الحساب، المشروع، أو العميل", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize)) },
                 modifier = Modifier.fillMaxWidth().testTag("tx_search_input"),
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(FinanceDimens.CardCornerRadius)
             )
         }
 
@@ -439,11 +494,26 @@ fun TransactionsScreen(
                                 )
                             }
                             Row {
-                                IconButton(onClick = { editingTx = tx }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "تعديل المعاملة")
+                                IconButton(
+                                    onClick = { editingTx = tx },
+                                    modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "تعديل المعاملة",
+                                        modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                    )
                                 }
-                                IconButton(onClick = { deletingTx = tx }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "حذف المعاملة", tint = LossRed)
+                                IconButton(
+                                    onClick = { deletingTx = tx },
+                                    modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "حذف المعاملة",
+                                        tint = LossRed,
+                                        modifier = Modifier.size(FinanceDimens.SmallActionIconSize)
+                                    )
                                 }
                             }
                         }

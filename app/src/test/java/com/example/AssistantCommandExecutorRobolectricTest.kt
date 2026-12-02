@@ -3,6 +3,10 @@ package com.example
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.AiConversationTurn
+import com.example.ai.AiFinancialAssistantService
+import com.example.ai.AiInteractiveIntentResult
+import com.example.ai.AiInteractiveIntentType
 import com.example.ai.AssistantCommandEngine
 import com.example.ai.AssistantExecutionOutcome
 import com.example.ai.PendingAssistantAction
@@ -22,8 +26,11 @@ import com.example.data.repository.FinancialRepository
 import com.example.data.sync.CloudTransport
 import com.example.data.sync.NetworkStatusProvider
 import com.example.data.sync.RemoteDocumentRecord
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -564,4 +571,127 @@ class AssistantCommandExecutorRobolectricTest {
         assertTrue(duplicateSave.isFailure)
         assertEquals(1, repo.loadLiveSnapshot().liabilities.size)
     }
+
+    @Test
+    fun `interactive gemini intent router forwards multi-turn history and enforces confirmation before saving`() = runBlocking {
+        repo.saveAccount(
+            FinancialAccount(
+                name = "خزينة التشغيل",
+                accountType = AccountType.CASHBOX.name,
+                scope = FinancialScope.COMPANY.name,
+                openingBalanceMinor = 200_000L
+            )
+        ).getOrThrow()
+
+        var capturedHistory: List<AiConversationTurn> = emptyList()
+        val fakeAi = object : AiFinancialAssistantService() {
+            override suspend fun analyzeConversationalCommand(
+                userPrompt: String,
+                history: List<AiConversationTurn>,
+                financialContext: String
+            ): AiInteractiveIntentResult {
+                capturedHistory = history
+                return AiInteractiveIntentResult(
+                    intentType = AiInteractiveIntentType.CREATE_TRANSACTION,
+                    txType = "EXPENSE",
+                    scope = "COMPANY",
+                    amountMinor = 30_000L, // 300.00 EGP
+                    currency = "EGP",
+                    category = "صيانة",
+                    description = "صيانة شاحنة التبريد",
+                    assistantMessage = "جهزت مسودة المصروف."
+                )
+            }
+        }
+        val interactiveEngine = AssistantCommandEngine(repo, fakeAi)
+        val history = listOf(
+            AiConversationTurn(fromUser = true, text = "هل يوجد بند صيانة للشاحنة؟"),
+            AiConversationTurn(fromUser = false, text = "نعم، اذكر المبلغ المطلوب وسأجهز القيد للتأكيد.")
+        )
+
+        val outcome = interactiveEngine.processPrompt(
+            prompt = "خلاص سجلها بتلتميت جنيه لصيانة شاحنة التبريد",
+            pendingAction = null,
+            isOnline = true,
+            conversationHistory = history
+        ) as AssistantExecutionOutcome.Reply
+
+        assertEquals(2, capturedHistory.size)
+        val pending = outcome.pendingAction as? PendingAssistantAction.CreateTransaction
+        assertNotNull(pending)
+        assertEquals(30_000L, pending!!.amountMinor)
+        // Must NOT write to Room prior to confirmation
+        assertEquals(0, repo.loadLiveSnapshot().transactions.size)
+
+        val confirmed = interactiveEngine.confirmPendingAction(pending) as AssistantExecutionOutcome.Reply
+        assertTrue(confirmed.actionSucceeded)
+        assertEquals(1, repo.loadLiveSnapshot().transactions.size)
+        assertEquals(170_000L, repo.loadLiveSnapshot().accounts.first().currentBalanceMinor)
+    }
+
+    @Test
+    fun `interactive gemini chat fallback streams with history and asks when amount is missing`() = runBlocking {
+        var streamedHistorySize = 0
+        val fakeAi = object : AiFinancialAssistantService() {
+            override suspend fun analyzeConversationalCommand(
+                userPrompt: String,
+                history: List<AiConversationTurn>,
+                financialContext: String
+            ): AiInteractiveIntentResult {
+                return if (userPrompt.contains("بكم")) {
+                    AiInteractiveIntentResult(
+                        intentType = AiInteractiveIntentType.CREATE_TRANSACTION,
+                        txType = "EXPENSE",
+                        amountMinor = null,
+                        assistantMessage = "كم قيمة المصروف المطلوب تسجيله؟"
+                    )
+                } else {
+                    AiInteractiveIntentResult(intentType = AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+                }
+            }
+
+            override fun streamFinancialAnswer(
+                question: String,
+                financialContext: String,
+                history: List<AiConversationTurn>
+            ): Flow<String> {
+                streamedHistorySize = history.size
+                return flowOf("الوضع مستقر بناءً على الأرصدة المسجلة.")
+            }
+        }
+
+        val interactiveEngine = AssistantCommandEngine(repo, fakeAi)
+        val priorHistory = listOf(
+            AiConversationTurn(fromUser = true, text = "صباح الخير"),
+            AiConversationTurn(fromUser = false, text = "أهلاً بك، كيف أساعدك مالياً اليوم؟")
+        )
+
+        val chatOutcome = interactiveEngine.processPrompt(
+            prompt = "قيّم لي الوضع الحالي باختصار",
+            pendingAction = null,
+            isOnline = true,
+            conversationHistory = priorHistory
+        ) as AssistantExecutionOutcome.NeedsGeminiStream
+
+        assertEquals(2, chatOutcome.history.size)
+        val streamedChunks = fakeAi.streamFinancialAnswer(
+            chatOutcome.question,
+            chatOutcome.context,
+            chatOutcome.history
+        ).toList()
+        assertEquals(2, streamedHistorySize)
+        assertTrue(streamedChunks.last().contains("الوضع مستقر"))
+
+        val missingAmtOutcome = interactiveEngine.processPrompt(
+            prompt = "عاوز أخلص بند الشحن ده لكن بكم؟",
+            pendingAction = null,
+            isOnline = true,
+            conversationHistory = priorHistory
+        ) as AssistantExecutionOutcome.Reply
+
+        assertNull(missingAmtOutcome.pendingAction)
+        assertTrue(missingAmtOutcome.text.contains("كم قيمة المصروف"))
+        assertEquals(0, repo.loadLiveSnapshot().transactions.size)
+    }
 }
+
