@@ -104,6 +104,7 @@ data class FinanceDashboardBundle(
     val productionRuns: List<ProductionRun> = emptyList(),
     val cateringCostings: List<CateringCosting> = emptyList(),
     val exportCostings: List<ExportCosting> = emptyList(),
+    val poEvents: List<PoEventRecord> = emptyList(),
     val auditLogs: List<AuditLog> = emptyList(),
     val settings: UserSettings = UserSettings(),
     val isCompletelyEmpty: Boolean = true,
@@ -130,6 +131,7 @@ private fun buildPrecomputedBundle(
     productionRuns: List<ProductionRun>,
     cateringCostings: List<CateringCosting>,
     exportCostings: List<ExportCosting>,
+    poEvents: List<PoEventRecord>,
     auditLogs: List<AuditLog>,
     settings: UserSettings
 ): FinanceDashboardBundle {
@@ -172,6 +174,7 @@ private fun buildPrecomputedBundle(
         productionRuns = productionRuns,
         cateringCostings = cateringCostings,
         exportCostings = exportCostings,
+        poEvents = poEvents,
         auditLogs = auditLogs,
         settings = settings,
         isCompletelyEmpty = isCompletelyEmpty,
@@ -292,10 +295,11 @@ class FinanceViewModel(
     private val metaFlow = combine(
         repository.observeCateringCostings(currentUserId).unwrapFirestoreError(),
         repository.observeExportCostings(currentUserId).unwrapFirestoreError(),
+        repository.observePoEvents(currentUserId).unwrapFirestoreError(),
         repository.observeAuditLogs(currentUserId).unwrapFirestoreError(),
         repository.observeSettings(currentUserId).unwrapFirestoreError()
-    ) { cat, exp, logs, settings ->
-        Tuple4(cat, exp, logs, settings)
+    ) { cat, exp, po, logs, settings ->
+        Tuple5(cat, exp, po, logs, settings)
     }
 
     val state: StateFlow<DataLoadState<FinanceDashboardBundle>> = combine(
@@ -316,8 +320,9 @@ class FinanceViewModel(
             productionRuns = ops.e.sortedByDescending { it.runDateMillis },
             cateringCostings = meta.a.sortedBy { it.contractTitle },
             exportCostings = meta.b.sortedBy { it.shipmentName },
-            auditLogs = meta.c.sortedByDescending { it.createdAt?.seconds ?: 0L },
-            settings = meta.d
+            poEvents = meta.c.sortedByDescending { it.createdAt },
+            auditLogs = meta.d.sortedByDescending { it.createdAt?.seconds ?: 0L },
+            settings = meta.e
         )
         DataLoadState.Ready(bundle) as DataLoadState<FinanceDashboardBundle>
     }.flowOn(Dispatchers.Default).catch { error ->

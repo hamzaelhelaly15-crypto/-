@@ -179,8 +179,8 @@ fun PoAndEventsHubScreen(
                     onClick = { selectedTab = null }
                 )
             }
-            items(PoEventType.entries) { type ->
-                val count = records.count { it.type == type }
+            items(PoEventType.entries.toList()) { type ->
+                val count = records.count { record -> record.type == type }
                 FilterTabChip(
                     title = "${type.arabicLabel} ($count)",
                     selected = selectedTab == type,
@@ -221,7 +221,7 @@ fun PoAndEventsHubScreen(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filteredRecords, key = { it.id }) { item ->
+                items(filteredRecords, key = { record: PoEventRecord -> record.id }) { item ->
                     PoEventItemCard(
                         item = item,
                         onEdit = {
@@ -247,7 +247,6 @@ fun PoAndEventsHubScreen(
             onSave = { newRecord ->
                 viewModel.savePoEvent(newRecord)
                 showEditorDialog = false
-                // Prompt for authorization gate immediately if it's a new draft
                 if (!newRecord.authorizedByOwner) {
                     recordToAuthorize = newRecord
                     showAuthGateDialog = true
@@ -278,7 +277,7 @@ fun PoAndEventsHubScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "البند: ${target.title}\nالقيمة: ${MoneyMath.formatMoney(target.totalAmount, target.currency)}\nمركز التكلفة: ${target.costCenter.arabicLabel}",
+                        text = "البند: ${target.title}\nالقيمة: ${MoneyMath.formatMoney((target.totalAmount * 100).toLong(), target.currency)}\nمركز التكلفة: ${target.costCenter.arabicLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonTextSecondary
                     )
@@ -306,7 +305,6 @@ fun PoAndEventsHubScreen(
                 OutlinedButton(
                     onClick = {
                         showAuthGateDialog = false
-                        // Saved as draft
                         viewModel.savePoEvent(target.copy(authorizedByOwner = false, status = PoEventStatus.DRAFT))
                         recordToAuthorize = null
                     },
@@ -411,7 +409,7 @@ private fun PoEventItemCard(
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = MoneyMath.formatMoney(item.totalAmount, item.currency),
+                        text = MoneyMath.formatMoney((item.totalAmount * 100).toLong(), item.currency),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = ElectricBlue

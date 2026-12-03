@@ -324,6 +324,9 @@ class FinancialRepository(
     fun observeExportCostings(uid: String): Flow<List<ExportCosting>> =
         observeLocalCollection(uid, CollectionNames.EXPORT_COSTINGS, LocalJsonCodec::decodeExportCosting)
 
+    fun observePoEvents(uid: String): Flow<List<PoEventRecord>> =
+        observeLocalCollection(uid, CollectionNames.PO_EVENTS, LocalJsonCodec::decodePoEvent)
+
     fun observeAuditLogs(uid: String): Flow<List<AuditLog>> =
         observeLocalCollection(uid, CollectionNames.AUDIT_LOGS, LocalJsonCodec::decodeAuditLog)
 
