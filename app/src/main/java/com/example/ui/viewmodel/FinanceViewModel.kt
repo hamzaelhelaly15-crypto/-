@@ -489,6 +489,18 @@ class FinanceViewModel(
                 return@launch
             }
 
+            if (!aiService.isCloudAiAvailable()) {
+                val localApproved = authorizedItem.copy(
+                    status = PoEventStatus.APPROVED,
+                    aiFilterSummary = "تم الاعتماد المحلي المباشر (العمل دون تفعيل خدمة الذكاء الاصطناعي السحابية).",
+                    aiAlerts = null,
+                    cfoDecision = "اعتماد محلي مباشر"
+                )
+                repository.upsertPoEvent(localApproved)
+                postMessage("تم اعتماد البند محلياً بنجاح.")
+                return@launch
+            }
+
             try {
                 val model = Firebase.ai.generativeModel("gemini-3.8-flash")
                 val prompt = """
@@ -535,6 +547,8 @@ class FinanceViewModel(
                 )
                 repository.upsertPoEvent(finalItem)
                 postMessage("تمت فلترة البند بنجاح وحالة الاعتماد: ${finalStatus.arabicLabel}")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("FinanceViewModel", "AI Filter failed", e)
                 val fallbackItem = authorizedItem.copy(

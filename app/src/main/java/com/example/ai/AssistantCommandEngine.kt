@@ -1424,12 +1424,14 @@ class AssistantCommandEngine(
                 }
                 val cleanDesc = cleanTransactionDescription(arabicNormalizedNumbers)
                 val category = inferCategory(norm, txType)
+                val currency = extractCurrency(norm)
                 return ParsedAssistantCommand(
                     kind = ParsedIntentKind.PREPARE_CREATE_TX,
                     rawText = rawText,
                     normalizedText = norm,
                     txType = txType,
                     scope = scope,
+                    currency = currency,
                     amountMinor = extractedAmount,
                     accountHint = accountHint,
                     description = cleanDesc.ifBlank { "${txType.arabicLabel}: $rawText" },
@@ -1532,7 +1534,7 @@ class AssistantCommandEngine(
 
     private fun cleanTransactionDescription(text: String): String {
         return text
-            .replace(Regex("^(?:من فضلك|لو سمحت|سجل|سجّل|اضف|أضف|اكتب|دون|دوّن)\\s*"), "")
+            .replace(Regex("^(?:من فضلك|لو سمحت|سجل|سجّل|تسجيل|اضف|أضف|اضافة|إضافة|قيد|اكتب|دون|دوّن)\\s*"), "")
             .trim()
             .take(200)
     }
@@ -1688,13 +1690,13 @@ class AssistantCommandEngine(
         private val CONFIRM_WORDS = setOf("تاكيد", "نعم", "موافق", "اعتمد", "نفذ", "احفظ", "تمام", "ايوه")
         private val CANCEL_WORDS = setOf("الغاء", "لا", "تراجع", "ارفض", "الغي")
         private val QUERY_HINTS = listOf("اعرض", "عرض", "كم", "ما هو", "ما هي", "اجمالي", "مجموع", "وريني", "هات", "استعرض", "قائمه")
-        private val CREATE_VERBS = listOf("سجل", "اضف", "اكتب", "دون", "انشئ", "صرفت", "دفعت", "اشتريت", "قبضت", "حصلت", "استلمت", "بعت")
+        private val CREATE_VERBS = listOf("سجل", "سجلي", "تسجيل", "اضف", "اضيف", "اضافه", "اكتب", "دون", "انشئ", "قيد", "صرفت", "دفعت", "اشتريت", "قبضت", "حصلت", "استلمت", "بعت")
         private val PAY_VERBS = listOf("سدد", "سددت", "سداد", "ادفع", "دفعت")
         private val DELETE_VERBS = listOf("احذف", "حذف", "امسح", "مسح", "ازاله", "الغاء")
         private val EDIT_VERBS = listOf("عدل", "تعديل", "غير", "تغيير", "تحديث")
         private val LIABILITY_KEYWORDS = listOf("التزام", "التزامات", "دين", "ديون", "ديوني", "قسط", "اقساط", "شيك", "شيكات", "كمبياله", "كمبيالات", "مديونيه", "قرض", "قروض")
-        private val EXPENSE_KEYWORDS = listOf("مصروف", "مصاريف", "صرفت", "صرف", "دفعت", "اشتريت", "تكلفه", "سداد مورد")
-        private val INCOME_KEYWORDS = listOf("ايراد", "ايرادات", "تحصيل", "قبضت", "حصلت", "استلمت", "مبيعات", "توريد", "دفعه وارده")
+        private val EXPENSE_KEYWORDS = listOf("مصروف", "مصاريف", "صرفت", "صرف", "دفعت", "اشتريت", "تكلفه", "سداد مورد", "خارج", "خارجين", "خارجه", "خرج", "خرجت", "طالع", "طالعين", "منصرف")
+        private val INCOME_KEYWORDS = listOf("ايراد", "ايرادات", "تحصيل", "قبضت", "حصلت", "استلمت", "مبيعات", "توريد", "دفعه وارده", "داخل", "داخلين", "داخله", "دخل", "دخلت", "وارد", "وارده", "جاي", "جايين")
         private val ANALYTICAL_HINTS = listOf("لماذا", "كيف", "حلل", "تحليل", "اقترح", "توصيه", "نصيحه", "ماذا لو", "قارن", "اولويه", "هامش", "تكلفه الوجبه", "وصفه", "مخزون", "مشروع", "شركه مقابل", "الشخصي")
     }
 }

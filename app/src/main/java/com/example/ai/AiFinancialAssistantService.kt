@@ -74,24 +74,34 @@ data class AiInteractiveIntentResult(
 )
 
 open class AiFinancialAssistantService {
+    private fun isFirebaseReady(): Boolean = runCatching {
+        com.google.firebase.FirebaseApp.getInstance()
+        true
+    }.getOrDefault(false)
+
+    open fun isCloudAiAvailable(): Boolean = isFirebaseReady()
+
     private val chatModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            systemInstruction = content {
-                text(
-                    """
-                    أنت "المساعد المالي التنفيذي الذكي" للمالك والمدير التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
-                    أنت ذكاء اصطناعي تفاعلي كامل تفهم العربية الفصحى واللهجة المصرية وتتابع سياق المحادثة عبر الرسائل المتتالية.
-                    قواعد صارمة:
-                    1. تفاعل بأسلوب طبيعي، ذكي، ومباشر مع المالك، وواصل السياق من الرسائل السابقة عند المتابعة أو الاستفسار.
-                    2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق (المقروءة مباشرة من قاعدة البيانات). إذا كانت السجلات فارغة أو ينقصها بيان، صرّح بذلك بوضوح واطلب استكمال المعلومة الناقصة.
-                    3. لا تخترع أبداً أي أرصدة أو معاملات أو أسعار صرف أو أرقام غير موجودة في السجلات.
-                    4. اشرح طريقة احتساب الأرقام، وميّز بوضوح بين (الحقائق المسجلة) و(التقديرات والتوصيات الاستشارية).
-                    5. لا تدّعِ أبداً تنفيذ أي عملية حفظ أو تعديل أو حذف أو تحويل من تلقاء نفسك؛ جميع التعديلات المالية تُعرض كبطاقة تأكيد صريحة للمالك قبل حفظها.
-                    """.trimIndent()
-                )
-            }
-        )
+        runCatching {
+            if (!isFirebaseReady()) return@lazy null
+            Firebase.ai.generativeModel(
+                modelName = "gemini-3.8-flash",
+                systemInstruction = content {
+                    text(
+                        """
+                        أنت "المساعد المالي التنفيذي الذكي" للمالك والمدير التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
+                        أنت ذكاء اصطناعي تفاعلي كامل تفهم العربية الفصحى واللهجة المصرية وتتابع سياق المحادثة عبر الرسائل المتتالية.
+                        قواعد صارمة:
+                        1. تفاعل بأسلوب طبيعي، ذكي، ومباشر مع المالك، وواصل السياق من الرسائل السابقة عند المتابعة أو الاستفسار.
+                        2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق (المقروءة مباشرة من قاعدة البيانات). إذا كانت السجلات فارغة أو ينقصها بيان، صرّح بذلك بوضوح واطلب استكمال المعلومة الناقصة.
+                        3. لا تخترع أبداً أي أرصدة أو معاملات أو أسعار صرف أو أرقام غير موجودة في السجلات.
+                        4. اشرح طريقة احتساب الأرقام، وميّز بوضوح بين (الحقائق المسجلة) و(التقديرات والتوصيات الاستشارية).
+                        5. لا تدّعِ أبداً تنفيذ أي عملية حفظ أو تعديل أو حذف أو تحويل من تلقاء نفسك؛ جميع التعديلات المالية تُعرض كبطاقة تأكيد صريحة للمالك قبل حفظها.
+                        """.trimIndent()
+                    )
+                }
+            )
+        }.getOrNull()
     }
 
     private val txExtractionSchema = Schema.obj(
@@ -184,23 +194,29 @@ open class AiFinancialAssistantService {
     )
 
     private val extractionModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = txExtractionSchema
-            }
-        )
+        runCatching {
+            if (!isFirebaseReady()) return@lazy null
+            Firebase.ai.generativeModel(
+                modelName = "gemini-3.8-flash",
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = txExtractionSchema
+                }
+            )
+        }.getOrNull()
     }
 
     private val interactiveRoutingModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = interactiveIntentSchema
-            }
-        )
+        runCatching {
+            if (!isFirebaseReady()) return@lazy null
+            Firebase.ai.generativeModel(
+                modelName = "gemini-3.8-flash",
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = interactiveIntentSchema
+                }
+            )
+        }.getOrNull()
     }
 
     private val reportAnalysisSchema = Schema.obj(
@@ -250,29 +266,32 @@ open class AiFinancialAssistantService {
     )
 
     private val reportAnalysisModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = reportAnalysisSchema
-            },
-            systemInstruction = content {
-                text(
-                    """
-                    أنت محلل تقارير ومراجعات مالية محترف للمالك والمدير التنفيذي.
-                    مهمتك قراءة أي ملف أو تقرير بأي صيغة أو أسلوب كتابة (مثل: "فلان ادى فلان كذا"، جداول، رسائل واتساب، كشوف يدوية، فواتير، صور أو PDF).
-                    قواعد صارمة:
-                    1. استخرج كل بند مالي كما هو دون اختراع أي أرقام أو تواريخ غير موجودة في الملف.
-                    2. حدد موقف المالك لكل بند بدقة:
-                       - FOR_ME: مال للمالك عند غيره (لي / مستحق لي / أخذ مني ولم يسدد).
-                       - ON_ME: التزام على المالك للغير (عليّ / مطلوب مني / سدد عني).
-                       - TAKEN: مبلغ قبضه أو استلمه المالك بالفعل (واخد / قبضت / استلمت).
-                       - THIRD_PARTY: حركة بين طرفين آخرين غير المالك مباشرة (مثل فلان ادى فلان).
-                    3. أضف أي سطر يفتقد رقماً أو غير واضح داخل missingOrUnclearLines ولا تخمّن رقمه.
-                    """.trimIndent()
-                )
-            }
-        )
+        runCatching {
+            if (!isFirebaseReady()) return@lazy null
+            Firebase.ai.generativeModel(
+                modelName = "gemini-3.8-flash",
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = reportAnalysisSchema
+                },
+                systemInstruction = content {
+                    text(
+                        """
+                        أنت محلل تقارير ومراجعات مالية محترف للمالك والمدير التنفيذي.
+                        مهمتك قراءة أي ملف أو تقرير بأي صيغة أو أسلوب كتابة (مثل: "فلان ادى فلان كذا"، جداول، رسائل واتساب، كشوف يدوية، فواتير، صور أو PDF).
+                        قواعد صارمة:
+                        1. استخرج كل بند مالي كما هو دون اختراع أي أرقام أو تواريخ غير موجودة في الملف.
+                        2. حدد موقف المالك لكل بند بدقة:
+                           - FOR_ME: مال للمالك عند غيره (لي / مستحق لي / أخذ مني ولم يسدد).
+                           - ON_ME: التزام على المالك للغير (عليّ / مطلوب مني / سدد عني).
+                           - TAKEN: مبلغ قبضه أو استلمه المالك بالفعل (واخد / قبضت / استلمت).
+                           - THIRD_PARTY: حركة بين طرفين آخرين غير المالك مباشرة (مثل فلان ادى فلان).
+                        3. أضف أي سطر يفتقد رقماً أو غير واضح داخل missingOrUnclearLines ولا تخمّن رقمه.
+                        """.trimIndent()
+                    )
+                }
+            )
+        }.getOrNull()
     }
 
     fun buildLiveFinancialContext(snapshot: LiveFinancialSnapshot): String = buildLiveFinancialContext(
@@ -373,9 +392,26 @@ open class AiFinancialAssistantService {
             $question
         """.trimIndent()
 
+        val model = chatModel
+        if (model == null) {
+            emit(
+                buildString {
+                    appendLine("تم تشغيل المساعد المالي في الوضع المحلي الآمن (خدمة Gemini السحابية غير مهيأة في هذه النسخة).")
+                    appendLine("يمكنك تنفيذ جميع العمليات والحفظ الفوري محلياً بدون إنترنت باستخدام الأوامر المباشرة مثل:")
+                    appendLine("• «تسجيل 2250 داخلين من الألمانية لصالح شريف جبر»")
+                    appendLine("• «سجّل مصروف 500 جنيه نقل بضاعة»")
+                    appendLine("• «سجّل التزام مالي 2000 جنيه لمورد التوريدات»")
+                    appendLine("• «اعرض رصيد الخزينة» أو «استخرج تقريراً مالياً»")
+                    appendLine()
+                    append(financialContext.take(900))
+                }.trim()
+            )
+            return@flow
+        }
+
         val acc = StringBuilder()
         withTimeout(60_000L) {
-            val chat = chatModel.startChat(history = chatHistory)
+            val chat = model.startChat(history = chatHistory)
             chat.sendMessageStream(prompt).collect { chunk ->
                 val part = chunk.text.orEmpty()
                 if (part.isNotEmpty()) {
@@ -394,6 +430,7 @@ open class AiFinancialAssistantService {
         history: List<AiConversationTurn>,
         financialContext: String
     ): AiInteractiveIntentResult {
+        val model = interactiveRoutingModel ?: return AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
         val recentTurnsText = history
             .takeLast(6)
             .joinToString("\n") { turn ->
@@ -404,7 +441,7 @@ open class AiFinancialAssistantService {
 
         return try {
             val response = withTimeout(30_000L) {
-                interactiveRoutingModel.generateContent(
+                model.generateContent(
                     """
                     أنت محلل النوايا التفاعلي لتطبيق محاسبي عربي حقيقي.
                     حدّد نية المالك من الرسالة التالية مع مراعاة سياق المحادثة والحقائق الفعلية فقط:
@@ -467,9 +504,11 @@ open class AiFinancialAssistantService {
     }
 
     suspend fun parseVoiceOrTextTransaction(spokenText: String): ParsedVoiceTransaction {
+        val model = extractionModel
+            ?: throw IllegalStateException("التحليل السحابي غير مفعّل في الوضع المحلي؛ اكتب الأمر مباشرة مثل: «تسجيل 2250 داخلين...» أو «سجل مصروف 250 جنيه».")
         return try {
             val response = withTimeout(45_000L) {
-                extractionModel.generateContent(
+                model.generateContent(
                     """
                     استخرج بيانات المعاملة المالية من النص العربي التالي بدقة:
                     "$spokenText"
@@ -537,8 +576,22 @@ open class AiFinancialAssistantService {
             text(promptText)
         }
 
+        val model = reportAnalysisModel
+        if (model == null) {
+            val extracted = file.extractedText
+            if (!extracted.isNullOrBlank()) {
+                return ReportAnalyzerEngine.parseTextReportOffline(
+                    fileName = file.displayName,
+                    mimeType = file.mimeType,
+                    rawText = extracted,
+                    ownerNames = ownerNames
+                )
+            }
+            throw IllegalStateException("تحليل الصور وملفات PDF يتطلب تفعيل Firebase السحابي؛ الملفات النصية وجداول CSV/Excel تعمل محلياً دون إنترنت.")
+        }
+
         val response = withTimeout(60_000L) {
-            reportAnalysisModel.generateContent(inputContent)
+            model.generateContent(inputContent)
         }
 
         val rawJson = response.text ?: throw IllegalStateException("لم يُرجع الذكاء الاصطناعي نتيجة تحليل للتقرير.")

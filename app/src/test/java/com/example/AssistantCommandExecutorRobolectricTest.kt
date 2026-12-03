@@ -693,5 +693,69 @@ class AssistantCommandExecutorRobolectricTest {
         assertTrue(missingAmtOutcome.text.contains("كم قيمة المصروف"))
         assertEquals(0, repo.loadLiveSnapshot().transactions.size)
     }
+
+    @Test
+    fun `colloquial incoming prompt records locally without FirebaseApp initialized`() = runBlocking {
+        val accId = repo.saveAccount(
+            FinancialAccount(
+                name = "خزينة الشركة الرئيسية",
+                accountType = AccountType.CASHBOX.name,
+                scope = FinancialScope.COMPANY.name,
+                openingBalanceMinor = 100_000L // 1,000.00 EGP
+            )
+        ).getOrThrow()
+
+        val draftOutcome = engine.processPrompt(
+            prompt = "تسجيل 2250 داخلين من الالمانيه لصالح شريف جبر",
+            pendingAction = null,
+            isOnline = true
+        ) as AssistantExecutionOutcome.Reply
+
+        val pending = draftOutcome.pendingAction as? PendingAssistantAction.CreateTransaction
+        assertNotNull(pending)
+        assertEquals(TransactionType.INCOME, pending!!.txType)
+        assertEquals(225_000L, pending.amountMinor) // 2,250.00 EGP
+        assertEquals(accId, pending.account.id)
+
+        val confirmed = engine.confirmPendingAction(pending) as AssistantExecutionOutcome.Reply
+        assertTrue(confirmed.actionSucceeded)
+        val snap = repo.loadLiveSnapshot()
+        assertEquals(1, snap.transactions.size)
+        assertEquals(325_000L, snap.accounts.first { it.id == accId }.currentBalanceMinor)
+    }
+
+    @Test
+    fun `ai service and firestore helpers never throw Default FirebaseApp is not initialized when uninitialized`() = runBlocking {
+        val service = AiFinancialAssistantService()
+        assertFalse(service.isCloudAiAvailable())
+
+        val intent = service.analyzeConversationalCommand(
+            userPrompt = "مرحبا",
+            history = emptyList(),
+            financialContext = "رصيد الخزينة 0"
+        )
+        assertEquals(AiInteractiveIntentType.CHAT_OR_ANALYSIS, intent.intentType)
+
+        val streamed = service.streamFinancialAnswer(
+            question = "ما هو الرصيد؟",
+            financialContext = "السيولة النقدية: 1,000.00 ج.م",
+            history = emptyList()
+        ).toList()
+        assertTrue(streamed.isNotEmpty())
+        assertFalse(streamed.last().contains("Default FirebaseApp is not initialized"))
+
+        val transport = com.example.data.sync.FirestoreCloudTransport(firestore = null, auth = null)
+        assertFalse(transport.isAuthenticatedAndVerifiedFor("owner_uid"))
+        transport.upsertDocument("owner_uid", "transactions", "doc1", "{}")
+        transport.deleteDocument("owner_uid", "transactions", "doc1")
+        assertTrue(transport.fetchCollection("owner_uid", "transactions").isEmpty())
+
+        val errJson = com.example.data.firebase.handleFirestoreError(
+            IllegalStateException("Simulated local error"),
+            com.example.data.firebase.OperationType.WRITE,
+            "users/owner/transactions"
+        )
+        assertTrue(errJson.contains("Simulated local error"))
+    }
 }
 

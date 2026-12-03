@@ -17,6 +17,7 @@ import com.example.data.model.StockMovement
 import com.example.data.model.TransactionRecord
 import com.example.data.model.UserSettings
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -42,7 +43,13 @@ class FirestoreCloudTransport(
     private val auth: FirebaseAuth?
 ) : CloudTransport {
 
+    private fun isFirebaseReady(): Boolean = runCatching {
+        FirebaseApp.getInstance()
+        true
+    }.getOrDefault(false)
+
     override fun isAuthenticatedAndVerifiedFor(uid: String): Boolean {
+        if (!isFirebaseReady()) return false
         val firebaseAuth = auth ?: return false
         if (firestore == null) return false
         val user = runCatching { firebaseAuth.currentUser }.getOrNull() ?: return false
@@ -50,6 +57,7 @@ class FirestoreCloudTransport(
     }
 
     override suspend fun upsertDocument(uid: String, collection: String, docId: String, jsonPayload: String) {
+        if (!isFirebaseReady()) return
         val db = firestore ?: return
         val docRef = db.collection("users").document(uid)
             .collection(collection).document(docId)
@@ -69,6 +77,7 @@ class FirestoreCloudTransport(
     }
 
     override suspend fun deleteDocument(uid: String, collection: String, docId: String) {
+        if (!isFirebaseReady()) return
         if (collection == CollectionNames.AUDIT_LOGS) return
         val db = firestore ?: return
         val docRef = db.collection("users").document(uid)
@@ -77,6 +86,7 @@ class FirestoreCloudTransport(
     }
 
     override suspend fun fetchCollection(uid: String, collection: String): List<RemoteDocumentRecord> {
+        if (!isFirebaseReady()) return emptyList()
         val db = firestore ?: return emptyList()
         val snap = db.collection("users").document(uid)
             .collection(collection)
