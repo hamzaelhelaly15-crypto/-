@@ -316,7 +316,7 @@ class FinancialEngineUnitTest {
             contacts = emptyList(),
             settings = com.example.data.model.UserSettings(lowCashAlertThresholdMinor = 500_000L, wasteAlertPercentBps = 500L)
         )
-        assertTrue(alerts.any { it.titleAr.contains("السيولة") && it.categoryAr == "الخزينة والبنوك" })
+        assertTrue(alerts.any { it.id == "low_cash" && it.titleAr.contains("الرصيد المتاح") && it.categoryAr == "الرصيد المتاح" })
         assertTrue(alerts.any { it.categoryAr.contains("الالتزامات") })
         assertTrue(alerts.any { it.titleAr.contains("نقص مخزون") })
         assertTrue(alerts.any { it.categoryAr.contains("الإنتاج") })

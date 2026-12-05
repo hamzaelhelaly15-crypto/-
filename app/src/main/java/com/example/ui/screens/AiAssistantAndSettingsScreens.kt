@@ -67,7 +67,9 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.TableChart
@@ -134,9 +136,11 @@ import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialScope
 import com.example.data.model.LiabilityCategory
 import com.example.data.model.ProjectRecord
+import com.example.data.model.SettlementStatementRecord
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
 import com.example.domain.AlertSeverity
+import com.example.domain.BackupExportService
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.mutableFloatStateOf
 import com.example.ui.components.ConfirmSensitiveActionDialog
@@ -181,6 +185,8 @@ private data class QuickCommandTile(
 fun AiAssistantScreen(
     bundle: FinanceDashboardBundle,
     viewModel: FinanceViewModel,
+    autoStartMic: Boolean = false,
+    onAutoMicConsumed: () -> Unit = {},
     onOpenFilteredTransactions: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -219,7 +225,7 @@ fun AiAssistantScreen(
             viewModel.attachReportFromUri(
                 context = context,
                 uri = uri,
-                autoAnalyze = false,
+                autoAnalyze = true,
                 userInstruction = input.trim()
             )
         }
@@ -438,9 +444,9 @@ fun AiAssistantScreen(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
         putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث الآن للمدير المالي الذكي...")
     }
 
@@ -503,6 +509,21 @@ fun AiAssistantScreen(
             startArabicListening()
         } else {
             micNotice = "تم رفض إذن الميكروفون. يمكنك تفعيله من إعدادات الهاتف أو الكتابة مباشرة."
+        }
+    }
+
+    LaunchedEffect(autoStartMic) {
+        if (autoStartMic) {
+            onAutoMicConsumed()
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startArabicListening()
+            } else {
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -820,26 +841,43 @@ fun AiAssistantScreen(
                 }
 
                 item {
-                    Surface(
-                        color = Color.White.copy(alpha = 0.04f),
-                        shape = RoundedCornerShape(FinanceDimens.CardCornerRadius),
-                        border = BorderStroke(1.dp, NeonOutline),
-                        modifier = Modifier.fillMaxWidth()
+                    NeonGlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_upload_report_card"),
+                        accentColor = BrightGold,
+                        cornerRadius = FinanceDimens.CardCornerRadius,
+                        onClick = { reportFilePickerLauncher.launch(arrayOf("*/*")) }
                     ) {
                         Column(
                             modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "محادثة تفاعلية وتحليل ملفات التقارير:",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = BrightGold
-                            )
-                            Text(
-                                text = "• اسحب أو أرفق أي ملف تقرير (PDF / Excel / Word / صور / نصوص) عبر زر 📎\n• يحسب التقرير موقفك تلقائياً (ليا / عليا / واخد) ويفلتر الحساب المالي\n• «سجّل مصروف 1500 جنيه» أو «سجل لي التزام مالي بقيمة 2000 جنيه»",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NeonTextSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                NeonIconBadge(
+                                    icon = Icons.Default.UploadFile,
+                                    tint = BrightGold,
+                                    size = 28.dp,
+                                    iconSize = 16.dp,
+                                    cornerRadius = 8.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "اضغط هنا لرفع أو سحب أي ملف تقرير",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "يقبل PDF / Excel / Word / صور / نصوص — ويحسب موقفك تلقائياً (ليا / عليا / واخد)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NeonTextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -922,6 +960,17 @@ fun AiAssistantScreen(
                         onImportEntriesToAccount = { entries, account ->
                             viewModel.importFilteredReportEntriesToAccount(entries, account)
                         },
+                        onSaveAsSettlement = { settlement ->
+                            viewModel.saveSettlementStatement(
+                                statement = settlement,
+                                syncNetDebtToLiabilities = true
+                            )
+                        },
+                        onPrintDetailedSettlement = { settlement ->
+                            val bytes = BackupExportService.buildSettlementPdfBytes(settlement)
+                            BackupExportService.printPdfBytes(context, settlement.title, bytes)
+                                .onFailure { viewModel.postMessage(it.localizedMessage ?: "تعذر بدء الطباعة") }
+                        },
                         onDismissReport = { viewModel.clearReportAnalysis() }
                     )
                 }
@@ -995,19 +1044,34 @@ fun AiAssistantScreen(
                                 color = OnWarningAmberContainer,
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            if (showGooglePopupFallback && speechAvailable) {
-                                OutlinedButton(
-                                    onClick = { launchGoogleVoicePopup() },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.75f)),
-                                    modifier = Modifier
-                                        .height(42.dp)
-                                        .neonOutwardPop(WarningAmber, cornerRadius = 12.dp, elevation = 6.dp)
-                                        .testTag("ai_google_voice_popup_btn")
-                                ) {
-                                    Icon(Icons.Default.Mic, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("تجربة نافذة جوجل الصوتية", color = WarningAmber, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (speechAvailable) {
+                                    OutlinedButton(
+                                        onClick = { startArabicListening() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.75f)),
+                                        modifier = Modifier.weight(1f).height(40.dp)
+                                    ) {
+                                        Icon(Icons.Default.Mic, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("إعادة الاستماع", color = ElectricBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (showGooglePopupFallback && speechAvailable) {
+                                    OutlinedButton(
+                                        onClick = { launchGoogleVoicePopup() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.75f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .testTag("ai_google_voice_popup_btn")
+                                    ) {
+                                        Text("نافذة جوجل", color = WarningAmber, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
                                 }
                             }
                         }
@@ -1377,6 +1441,9 @@ private fun PendingActionConfirmationCard(
     onCancel: () -> Unit
 ) {
     val liabilityAction = action as? PendingAssistantAction.CreateLiability
+    val receivableAction = action as? PendingAssistantAction.CreateReceivable
+    val chooseKindAction = action as? PendingAssistantAction.ChooseTransactionKind
+
     var editedTitle by remember(action.actionId, liabilityAction?.title) {
         mutableStateOf(liabilityAction?.title.orEmpty())
     }
@@ -1385,6 +1452,12 @@ private fun PendingActionConfirmationCard(
     }
     var editedScope by remember(action.actionId, liabilityAction?.scope) {
         mutableStateOf(liabilityAction?.scope ?: FinancialScope.COMPANY)
+    }
+    var editedParty by remember(action.actionId, receivableAction?.partyName, chooseKindAction?.partyName) {
+        mutableStateOf(receivableAction?.partyName ?: chooseKindAction?.partyName.orEmpty())
+    }
+    var selectedKindChoice by remember(action.actionId, chooseKindAction?.selectedChoice) {
+        mutableStateOf(chooseKindAction?.selectedChoice ?: "EXPENSE")
     }
     var validationError by remember(action.actionId) { mutableStateOf<String?>(null) }
 
@@ -1421,6 +1494,87 @@ private fun PendingActionConfirmationCard(
                     text = "• $line",
                     style = MaterialTheme.typography.bodyMedium,
                     color = NeonTextPrimary
+                )
+            }
+
+            if (chooseKindAction != null) {
+                HorizontalDivider(color = NeonOutline)
+                Text(
+                    text = "اختر تصنيف المبلغ (${MoneyMath.formatMoney(chooseKindAction.amountMinor, chooseKindAction.currency)}):",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ElectricBlue
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedKindChoice == "INCOME",
+                        onClick = {
+                            selectedKindChoice = "INCOME"
+                            validationError = null
+                        },
+                        label = { Text("اللي داخل +", maxLines = 1) },
+                        modifier = Modifier.weight(1f).testTag("choose_kind_income")
+                    )
+                    FilterChip(
+                        selected = selectedKindChoice == "EXPENSE",
+                        onClick = {
+                            selectedKindChoice = "EXPENSE"
+                            validationError = null
+                        },
+                        label = { Text("اللي خارج -", maxLines = 1) },
+                        modifier = Modifier.weight(1f).testTag("choose_kind_expense")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedKindChoice == "ON_ME",
+                        onClick = {
+                            selectedKindChoice = "ON_ME"
+                            validationError = null
+                        },
+                        label = { Text("مديونية علينا", maxLines = 1) },
+                        modifier = Modifier.weight(1f).testTag("choose_kind_on_me")
+                    )
+                    FilterChip(
+                        selected = selectedKindChoice == "FOR_ME",
+                        onClick = {
+                            selectedKindChoice = "FOR_ME"
+                            validationError = null
+                        },
+                        label = { Text("حساب لينا", maxLines = 1) },
+                        modifier = Modifier.weight(1f).testTag("choose_kind_for_me")
+                    )
+                }
+                if (selectedKindChoice == "ON_ME" || selectedKindChoice == "FOR_ME") {
+                    OutlinedTextField(
+                        value = editedParty,
+                        onValueChange = {
+                            editedParty = it
+                            validationError = null
+                        },
+                        label = { Text(if (selectedKindChoice == "FOR_ME") "اسم الشخص (لنا عنده) *" else "اسم الدائن / الجهة (علينا له)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("choose_kind_party_input")
+                    )
+                }
+            }
+
+            if (receivableAction != null) {
+                HorizontalDivider(color = NeonOutline)
+                OutlinedTextField(
+                    value = editedParty,
+                    onValueChange = {
+                        editedParty = it
+                        validationError = null
+                    },
+                    label = { Text("اسم الشخص / الجهة *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("pending_receivable_party_input")
                 )
             }
 
@@ -1472,13 +1626,14 @@ private fun PendingActionConfirmationCard(
                         modifier = Modifier.testTag("pending_liability_scope_personal")
                     )
                 }
-                if (validationError != null) {
-                    Text(
-                        text = validationError.orEmpty(),
-                        color = LossRed,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+            }
+
+            if (validationError != null) {
+                Text(
+                    text = validationError.orEmpty(),
+                    color = LossRed,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
             Row(
@@ -1498,34 +1653,54 @@ private fun PendingActionConfirmationCard(
                 }
                 Button(
                     onClick = {
-                        if (liabilityAction != null) {
-                            if (editedTitle.isBlank() || editedCreditor.isBlank()) {
-                                validationError = "يرجى إدخال بيان الالتزام واسم الدائن قبل الحفظ"
-                            } else {
-                                val updatedCategory = if (editedScope == FinancialScope.PERSONAL &&
-                                    liabilityAction.category == LiabilityCategory.COMPANY_DEBT
-                                ) {
-                                    LiabilityCategory.PERSONAL_DEBT
-                                } else if (editedScope == FinancialScope.COMPANY &&
-                                    liabilityAction.category == LiabilityCategory.PERSONAL_DEBT
-                                ) {
-                                    LiabilityCategory.COMPANY_DEBT
+                        when {
+                            chooseKindAction != null -> {
+                                if (selectedKindChoice == "FOR_ME" && editedParty.isBlank()) {
+                                    validationError = "يرجى كتابة اسم الشخص الذي لنا عنده هذا المبلغ"
                                 } else {
-                                    liabilityAction.category
-                                }
-                                onConfirm(
-                                    liabilityAction.copy(
-                                        title = editedTitle.trim(),
-                                        creditorName = editedCreditor.trim(),
-                                        scope = editedScope,
-                                        category = updatedCategory,
-                                        scopeExplicit = true,
-                                        needsMissingDetails = false
+                                    onConfirm(
+                                        chooseKindAction.copy(
+                                            selectedChoice = selectedKindChoice,
+                                            partyName = editedParty.trim()
+                                        )
                                     )
-                                )
+                                }
                             }
-                        } else {
-                            onConfirm(action)
+                            receivableAction != null -> {
+                                if (editedParty.isBlank()) {
+                                    validationError = "يرجى كتابة اسم الشخص أو الجهة قبل الحفظ"
+                                } else {
+                                    onConfirm(receivableAction.copy(partyName = editedParty.trim()))
+                                }
+                            }
+                            liabilityAction != null -> {
+                                if (editedTitle.isBlank() || editedCreditor.isBlank()) {
+                                    validationError = "يرجى إدخال بيان الالتزام واسم الدائن قبل الحفظ"
+                                } else {
+                                    val updatedCategory = if (editedScope == FinancialScope.PERSONAL &&
+                                        liabilityAction.category == LiabilityCategory.COMPANY_DEBT
+                                    ) {
+                                        LiabilityCategory.PERSONAL_DEBT
+                                    } else if (editedScope == FinancialScope.COMPANY &&
+                                        liabilityAction.category == LiabilityCategory.PERSONAL_DEBT
+                                    ) {
+                                        LiabilityCategory.COMPANY_DEBT
+                                    } else {
+                                        liabilityAction.category
+                                    }
+                                    onConfirm(
+                                        liabilityAction.copy(
+                                            title = editedTitle.trim(),
+                                            creditorName = editedCreditor.trim(),
+                                            scope = editedScope,
+                                            category = updatedCategory,
+                                            scopeExplicit = true,
+                                            needsMissingDetails = false
+                                        )
+                                    )
+                                }
+                            }
+                            else -> onConfirm(action)
                         }
                     },
                     enabled = !isBusy,
@@ -1551,13 +1726,16 @@ private fun ReportAnalysisWorkspaceCard(
     analysis: ReportAnalysisResult,
     accounts: List<FinancialAccount>,
     onApplyAccountFilter: (String?, OwnerReportRelation?) -> Unit,
-    onImportEntriesToAccount: (List<ReportExtractedEntry>, FinancialAccount) -> Unit,
+    onImportEntriesToAccount: (List<ReportExtractedEntry>, FinancialAccount?) -> Unit,
+    onSaveAsSettlement: (SettlementStatementRecord) -> Unit,
+    onPrintDetailedSettlement: (SettlementStatementRecord) -> Unit,
     onDismissReport: () -> Unit
 ) {
     var selectedRelation by remember(analysis.id) { mutableStateOf<OwnerReportRelation?>(null) }
     var selectedParty by remember(analysis.id) { mutableStateOf<String?>(null) }
     var entrySearch by remember(analysis.id) { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showSaveSettlementDialog by remember { mutableStateOf(false) }
 
     val filteredEntries = remember(analysis.entries, selectedRelation, selectedParty, entrySearch) {
         ReportAnalyzerEngine.filterEntries(
@@ -1855,7 +2033,7 @@ private fun ReportAnalysisWorkspaceCard(
                 val importableCount = filteredEntries.count { it.isImportableToAccount }
                 OutlinedButton(
                     onClick = { showImportDialog = true },
-                    enabled = importableCount > 0 && accounts.isNotEmpty(),
+                    enabled = importableCount > 0,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.7f)),
                     modifier = Modifier
@@ -1871,7 +2049,116 @@ private fun ReportAnalysisWorkspaceCard(
                     )
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { showSaveSettlementDialog = true },
+                    enabled = analysis.entries.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .testTag("save_report_as_settlement_btn")
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("حفظ كتسوية (لنا وعلينا)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val draft = ReportAnalyzerEngine.toSettlementStatement(
+                            analysis = analysis,
+                            partyName = selectedParty.orEmpty()
+                        )
+                        onPrintDetailedSettlement(draft)
+                    },
+                    enabled = analysis.entries.isNotEmpty(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .testTag("print_report_settlement_btn")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("طباعة المفصل", color = ElectricBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
+    }
+
+    if (showSaveSettlementDialog) {
+        val initialDraft = remember(analysis.id, selectedParty) {
+            ReportAnalyzerEngine.toSettlementStatement(
+                analysis = analysis,
+                partyName = selectedParty.orEmpty()
+            )
+        }
+        var partyInput by remember(initialDraft.id) { mutableStateOf(initialDraft.partyName) }
+        var titleInput by remember(initialDraft.id) { mutableStateOf(initialDraft.title) }
+        var settlementScope by remember { mutableStateOf(FinancialScope.COMPANY) }
+
+        ClearImeOnDispose()
+        AlertDialog(
+            onDismissRequest = { showSaveSettlementDialog = false },
+            title = { Text("حفظ كشف التسوية في الحسابات") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "المستحق لنا: ${MoneyMath.formatMoney(initialDraft.totalCreditsMinor)} | المخصوم/علينا: ${MoneyMath.formatMoney(initialDraft.totalDebitsMinor)} | الصافي: ${MoneyMath.formatMoney(initialDraft.netBalanceMinor)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = partyInput,
+                        onValueChange = { partyInput = it },
+                        label = { Text("اسم الجهة / العميل / المشروع *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("report_settlement_party_input")
+                    )
+                    OutlinedTextField(
+                        value = titleInput,
+                        onValueChange = { titleInput = it },
+                        label = { Text("عنوان الكشف المطبوع") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    DropdownSelectorField(
+                        label = "النطاق المحاسبي",
+                        selectedText = settlementScope.arabicLabel,
+                        options = FinancialScope.entries.map { it to it.arabicLabel },
+                        onSelected = { settlementScope = it }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val finalStatement = initialDraft.copy(
+                            partyName = partyInput.trim().ifBlank { initialDraft.partyName },
+                            title = titleInput.trim().ifBlank { initialDraft.title },
+                            scope = settlementScope.name
+                        )
+                        showSaveSettlementDialog = false
+                        onSaveAsSettlement(finalStatement)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                    modifier = Modifier.testTag("confirm_save_report_settlement_btn")
+                ) {
+                    Text("حفظ في الحسابات")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveSettlementDialog = false }) { Text("إلغاء") }
+            }
+        )
     }
 
     if (showImportDialog) {
@@ -1892,7 +2179,7 @@ private fun ReportAnalysisWorkspaceCard(
 private fun ImportReportEntriesDialog(
     entries: List<ReportExtractedEntry>,
     accounts: List<FinancialAccount>,
-    onConfirm: (FinancialAccount) -> Unit,
+    onConfirm: (FinancialAccount?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedAccount by remember(accounts) { mutableStateOf(accounts.firstOrNull()) }
@@ -1916,8 +2203,8 @@ private fun ImportReportEntriesDialog(
                 )
                 if (accounts.isEmpty()) {
                     Text(
-                        text = "لا توجد خزينة أو حساب بنكي مسجل. أضف حساباً مالياً أولاً.",
-                        color = LossRed,
+                        text = "سيتم إنشاء «الخزينة الرئيسية» تلقائياً وترحيل البنود إليها فوراً.",
+                        color = ElectricBlue,
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
@@ -1935,8 +2222,8 @@ private fun ImportReportEntriesDialog(
         },
         confirmButton = {
             Button(
-                onClick = { selectedAccount?.let(onConfirm) },
-                enabled = selectedAccount != null && entries.isNotEmpty()
+                onClick = { onConfirm(selectedAccount) },
+                enabled = entries.isNotEmpty() && (accounts.isEmpty() || selectedAccount != null)
             ) {
                 Text("تأكيد الترحيل")
             }
@@ -2192,7 +2479,11 @@ fun SettingsAndBackupScreen(
                         SyncStatusBadge(syncStatus = syncStatus, onClick = { viewModel.triggerManualSync() })
                     }
                     Text(
-                        text = "الحالة: ${syncStatus.visualState.arabicLabel} • عمليات بانتظار الرفع: ${syncStatus.pendingCount} • متعثرة: ${syncStatus.failedCount}",
+                        text = if (!syncStatus.isCloudLinked) {
+                            "الوضع: محفوظ ومشفر محلياً على هذا الجهاز بأمان (الربط السحابي اختياري)"
+                        } else {
+                            "الحالة: ${syncStatus.visualState.arabicLabel} • عمليات بانتظار الرفع: ${syncStatus.pendingCount} • متعثرة: ${syncStatus.failedCount}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonTextSecondary
                     )
@@ -2203,18 +2494,20 @@ fun SettingsAndBackupScreen(
                             color = ProfitGreen
                         )
                     }
-                    syncStatus.lastError?.let { err ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "تنبيه المزامنة: $err",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(8.dp)
-                            )
+                    if (syncStatus.isCloudLinked) {
+                        syncStatus.lastError?.let { err ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "تنبيه المزامنة: $err",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
                         }
                     }
                     Button(
@@ -2226,7 +2519,14 @@ fun SettingsAndBackupScreen(
                     ) {
                         Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (syncStatus.isSyncing) "جاري المزامنة..." else "مزامنة الآن مع السحابة", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                syncStatus.isSyncing -> "جاري المزامنة..."
+                                !syncStatus.isCloudLinked -> "الحفظ المحلي مفعّل (اضغط للتفاصيل)"
+                                else -> "مزامنة الآن مع السحابة"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Business
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -316,25 +316,48 @@ fun DebtsAndRestructuringScreen(
                     }
 
                     item {
-                        Button(
-                            onClick = { showAddLiability = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(FinanceDimens.PrimaryActionButtonSize)
-                                .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
-                                .testTag("add_liability_btn"),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("تسجيل التزام / دين / قسط / شيك")
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = { showAddLiability = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(FinanceDimens.PrimaryActionButtonSize)
+                                    .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
+                                    .testTag("add_liability_btn"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("تسجيل التزام / دين / قسط / شيك")
+                            }
+                            var showDebtSettlementDialog by remember { mutableStateOf(false) }
+                            OutlinedButton(
+                                onClick = { showDebtSettlementDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(FinanceDimens.PrimaryActionButtonSize)
+                                    .testTag("debts_open_settlement_btn"),
+                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = BrightGold, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تسوية وطباعة كشف (لنا وعلينا)", color = BrightGold, maxLines = 1)
+                            }
+                            if (showDebtSettlementDialog) {
+                                com.example.ui.components.SettlementEditorAndPrintDialog(
+                                    existingContacts = bundle.contacts,
+                                    viewModel = viewModel,
+                                    onDismiss = { showDebtSettlementDialog = false }
+                                )
+                            }
                         }
                     }
                     if (filteredDebtItems.isEmpty()) {
                         item {
                             EmptyFinanceState(
-                                icon = Icons.Default.ReceiptLong,
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
                                 title = if (bundle.liabilities.isEmpty()) {
                                     "لا توجد التزامات أو ديون مسجلة"
                                 } else {

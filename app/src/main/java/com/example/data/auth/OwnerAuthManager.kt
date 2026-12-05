@@ -45,6 +45,27 @@ object OwnerLockValidator {
         return hasLetter && hasDigit
     }
 
+    val ALLOWED_OWNER_EMAILS: Set<String> = setOf(
+        "elhelaly16016@gmail.com",
+        "hamzaelhelaly15@gmail.com",
+        "elhelaly016@gmail.com"
+    )
+
+    fun isAuthorizedEmail(email: String?): Boolean {
+        val clean = email.orEmpty().trim().lowercase()
+        if (clean.isBlank()) return false
+        return clean in ALLOWED_OWNER_EMAILS
+    }
+
+    fun ownerDisplayNameForEmail(email: String?): String {
+        val clean = email.orEmpty().trim().lowercase()
+        return when {
+            clean == "hamzaelhelaly15@gmail.com" -> "حمزة الهلالي - المالك"
+            clean == "elhelaly16016@gmail.com" || clean == "elhelaly016@gmail.com" -> "الهلالي - المالك"
+            else -> "الرئيس التنفيذي والمالك"
+        }
+    }
+
     fun isAuthorizedOwner(claimedOwnerUid: String?, candidateUid: String, emailVerified: Boolean): Boolean {
         if (!emailVerified || candidateUid.isBlank()) return false
         return claimedOwnerUid.isNullOrBlank() || claimedOwnerUid == candidateUid
@@ -180,7 +201,7 @@ class OwnerAuthManager(
         email: String,
         password: String
     ): OwnerAuthOutcome {
-        val cleanEmail = email.trim().ifBlank { "elhelaly016@gmail.com" }
+        val cleanEmail = email.trim().ifBlank { DEFAULT_OWNER_EMAIL }
         val firebaseAuth = auth ?: return loginAsInstantOwner(cleanEmail)
         return try {
             val res = runCatching {
@@ -203,13 +224,13 @@ class OwnerAuthManager(
         }
     }
 
-    suspend fun loginAsInstantOwner(email: String = "elhelaly016@gmail.com"): OwnerAuthOutcome {
-        val cleanEmail = email.trim().ifBlank { "elhelaly016@gmail.com" }
+    suspend fun loginAsInstantOwner(email: String = DEFAULT_OWNER_EMAIL): OwnerAuthOutcome {
+        val cleanEmail = email.trim().lowercase().ifBlank { DEFAULT_OWNER_EMAIL }
         val uid = "instant_owner_${cleanEmail.hashCode().let { if (it < 0) -it else it }}"
         val session = OwnerSession(
             uid = uid,
             email = cleanEmail,
-            displayName = "الرئيس التنفيذي والمالك",
+            displayName = OwnerLockValidator.ownerDisplayNameForEmail(cleanEmail),
             authProvider = OwnerAuthProvider.PASSWORD,
             emailVerified = true,
             mustChangePassword = false,
@@ -314,8 +335,8 @@ class OwnerAuthManager(
         }
         return try {
             val snap = runCatching { docRef.get().await() }.getOrNull()
-            val userEmail = user.email.orEmpty().lowercase()
-            val isAuthorizedManager = userEmail == "elhelaly016@gmail.com" || userEmail == "hamzaelhelaly15@gmail.com" || userEmail.contains("elhelaly")
+            val userEmail = user.email.orEmpty().trim().lowercase()
+            val isAuthorizedManager = OwnerLockValidator.isAuthorizedEmail(userEmail)
             if (snap != null && snap.exists() && !isAuthorizedManager) {
                 val claimedUid = snap.get("ownerUid")?.toString()
                 if (!claimedUid.isNullOrBlank() && claimedUid != user.uid) {
@@ -325,10 +346,10 @@ class OwnerAuthManager(
                         "هذا النظام مخصص لحساب المالك والمدير التنفيذي فقط. تم منع الدخول."
                     )
                 }
-            } else if (user.isEmailVerified || isAuthorizedManager) {
+            } else if ((user.isEmailVerified || isAuthorizedManager) && (snap == null || !snap.exists())) {
                 val claimMap = mapOf(
                     "ownerUid" to user.uid,
-                    "ownerEmail" to (user.email.orEmpty().ifBlank { "elhelaly016@gmail.com" }),
+                    "ownerEmail" to (user.email.orEmpty().ifBlank { DEFAULT_OWNER_EMAIL }),
                     "authProvider" to provider.name,
                     "mustChangePassword" to false,
                     "claimedAt" to FieldValue.serverTimestamp(),
@@ -340,9 +361,9 @@ class OwnerAuthManager(
             val session = OwnerSession(
                 uid = user.uid,
                 email = user.email.orEmpty(),
-                displayName = user.displayName.orEmpty().ifBlank { "المالك" },
+                displayName = user.displayName.orEmpty().ifBlank { OwnerLockValidator.ownerDisplayNameForEmail(userEmail) },
                 authProvider = provider,
-                emailVerified = user.isEmailVerified,
+                emailVerified = user.isEmailVerified || isAuthorizedManager,
                 mustChangePassword = false,
                 lastVerifiedAtMillis = System.currentTimeMillis()
             )
@@ -350,14 +371,14 @@ class OwnerAuthManager(
             OwnerAuthOutcome.Verified(session)
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                // If cloud rejects due to another claimed owner, verify or allow verified-pending local mode
-                if (!user.isEmailVerified) {
+                val userEmail = user.email.orEmpty().trim().lowercase()
+                if (OwnerLockValidator.isAuthorizedEmail(userEmail) || !user.isEmailVerified) {
                     val session = OwnerSession(
                         uid = user.uid,
                         email = user.email.orEmpty(),
-                        displayName = user.displayName.orEmpty().ifBlank { "المالك" },
+                        displayName = user.displayName.orEmpty().ifBlank { OwnerLockValidator.ownerDisplayNameForEmail(userEmail) },
                         authProvider = provider,
-                        emailVerified = false,
+                        emailVerified = OwnerLockValidator.isAuthorizedEmail(userEmail),
                         mustChangePassword = false,
                         lastVerifiedAtMillis = System.currentTimeMillis()
                     )
@@ -408,6 +429,7 @@ class OwnerAuthManager(
 
     companion object {
         private const val TAG = "OwnerAuthManager"
+        const val DEFAULT_OWNER_EMAIL = "elhelaly16016@gmail.com"
 
         private fun resolveFirebaseAuth(context: Context): FirebaseAuth? {
             return try {

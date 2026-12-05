@@ -789,16 +789,16 @@ object FinancialEngine {
             }
         }
 
-        // 4. Low cash balance
+        // 4. Low cash balance (only alert once actual money or transactions exist)
         val totalCash = accounts.filter { !it.archived }.sumOf { it.currentBalanceMinor }
-        if (accounts.isNotEmpty() && totalCash < settings.lowCashAlertThresholdMinor) {
+        if (accounts.isNotEmpty() && (totalCash > 0L || transactions.isNotEmpty()) && totalCash < settings.lowCashAlertThresholdMinor) {
             alerts.add(
                 FinanceAlert(
                     id = "low_cash",
-                    titleAr = "انخفاض السيولة النقدية",
-                    messageAr = "إجمالي السيولة المتاحة ${MoneyMath.formatMoney(totalCash)} أقل من حد التنبيه المحدد (${MoneyMath.formatMoney(settings.lowCashAlertThresholdMinor)})",
-                    severity = AlertSeverity.CRITICAL,
-                    categoryAr = "الخزينة والبنوك"
+                    titleAr = "الرصيد المتاح منخفض",
+                    messageAr = "المتاح الآن ${MoneyMath.formatMoney(totalCash)} أقل من حد التنبيه المحدد (${MoneyMath.formatMoney(settings.lowCashAlertThresholdMinor)})",
+                    severity = AlertSeverity.WARNING,
+                    categoryAr = "الرصيد المتاح"
                 )
             )
         }

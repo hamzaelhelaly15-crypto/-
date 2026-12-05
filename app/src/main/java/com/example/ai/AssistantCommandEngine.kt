@@ -147,6 +147,45 @@ sealed interface PendingAssistantAction {
                 "الدفع من: ${account.name} (الرصيد: ${MoneyMath.formatMoney(account.currentBalanceMinor, account.currency)})"
             )
     }
+
+    data class CreateReceivable(
+        override val actionId: String = UUID.randomUUID().toString(),
+        val partyName: String,
+        val amountMinor: Long,
+        val currency: String = "EGP",
+        val scope: FinancialScope = FinancialScope.COMPANY,
+        val description: String
+    ) : PendingAssistantAction {
+        override val summaryTitle: String
+            get() = "تأكيد تسجيل حساب لينا (${partyName.ifBlank { "عميل" }})"
+        override val summaryLines: List<String>
+            get() = listOf(
+                "النوع: فلوس لينا عند الغير (مستحقات)",
+                "الشخص / الجهة: ${partyName.ifBlank { "مطلوب تحديد الاسم" }}",
+                "المبلغ: ${MoneyMath.formatMoney(amountMinor, currency)}",
+                "الوصف: $description"
+            )
+    }
+
+    data class ChooseTransactionKind(
+        override val actionId: String = UUID.randomUUID().toString(),
+        val amountMinor: Long,
+        val currency: String = "EGP",
+        val description: String,
+        val rawPrompt: String,
+        val account: FinancialAccount,
+        val selectedChoice: String = "EXPENSE", // INCOME, EXPENSE, ON_ME, FOR_ME
+        val partyName: String = ""
+    ) : PendingAssistantAction {
+        override val summaryTitle: String
+            get() = "تحديد نوع المبلغ (${MoneyMath.formatMoney(amountMinor, currency)})"
+        override val summaryLines: List<String>
+            get() = listOf(
+                "المبلغ المسموع: ${MoneyMath.formatMoney(amountMinor, currency)}",
+                "الحساب: ${account.name}",
+                "اختر التصنيف بضغطة واحدة أدناه (اللي داخل / اللي خارج / علينا / لينا)"
+            )
+    }
 }
 
 sealed interface AssistantExecutionOutcome {
@@ -178,6 +217,8 @@ enum class ParsedIntentKind {
     GENERATE_PERIOD_REPORT,
     PREPARE_CREATE_TX,
     PREPARE_CREATE_LIABILITY,
+    PREPARE_CREATE_RECEIVABLE,
+    PREPARE_CHOOSE_TX_KIND,
     PREPARE_PAY_LIABILITY,
     PREPARE_EDIT_TX,
     PREPARE_DELETE_TX,
@@ -210,6 +251,7 @@ data class ParsedAssistantCommand(
     val projectHint: String? = null,
     val description: String = "",
     val category: String = "",
+    val partyName: String = "",
     val clarificationReason: String? = null
 )
 
@@ -307,6 +349,15 @@ class AssistantCommandEngine(
 
             ParsedIntentKind.PREPARE_CREATE_LIABILITY -> {
                 prepareCreateLiability(parsed)
+            }
+
+            ParsedIntentKind.PREPARE_CREATE_RECEIVABLE -> {
+                prepareCreateReceivable(parsed)
+            }
+
+            ParsedIntentKind.PREPARE_CHOOSE_TX_KIND -> {
+                val snapshot = repository.loadLiveSnapshot()
+                prepareChooseTransactionKind(parsed, snapshot)
             }
 
             ParsedIntentKind.PREPARE_PAY_LIABILITY -> {
@@ -685,6 +736,93 @@ class AssistantCommandEngine(
                     }
                 )
             }
+
+            is PendingAssistantAction.CreateReceivable -> {
+                val cleanParty = pending.partyName.trim()
+                if (cleanParty.isBlank()) {
+                    return AssistantExecutionOutcome.Reply(
+                        text = "يرجى كتابة اسم الشخص أو الجهة التي لنا عندها هذا المبلغ.",
+                        pendingAction = pending
+                    )
+                }
+                val res = repository.recordCustomerReceivable(
+                    partyName = cleanParty,
+                    amountMinor = pending.amountMinor,
+                    description = pending.description,
+                    scope = pending.scope
+                )
+                res.fold(
+                    onSuccess = {
+                        executedActionIds.add(pending.actionId)
+                        AssistantExecutionOutcome.Reply(
+                            text = buildString {
+                                appendLine("تم تسجيل حساب لينا بنجاح:")
+                                appendLine("• الشخص / الجهة: $cleanParty")
+                                appendLine("• المبلغ المستحق لينا: ${MoneyMath.formatMoney(pending.amountMinor, pending.currency)}")
+                                append("• سيظهر مباشرة في «حساب لينا» وملف الشخص.")
+                            }.trim(),
+                            actionSucceeded = true
+                        )
+                    },
+                    onFailure = { err ->
+                        AssistantExecutionOutcome.Error(err.localizedMessage ?: "تعذر حفظ الحساب المستحق لينا.")
+                    }
+                )
+            }
+
+            is PendingAssistantAction.ChooseTransactionKind -> {
+                val choice = pending.selectedChoice.uppercase(Locale.ROOT)
+                when (choice) {
+                    "ON_ME" -> {
+                        val creditor = pending.partyName.trim().ifBlank { "مستفيد" }
+                        val liab = PendingAssistantAction.CreateLiability(
+                            actionId = pending.actionId,
+                            title = pending.description.ifBlank { "دين / مستحق لصالح $creditor" },
+                            creditorName = creditor,
+                            category = LiabilityCategory.COMPANY_DEBT,
+                            scope = FinancialScope.COMPANY,
+                            originalAmountMinor = pending.amountMinor,
+                            currency = pending.currency,
+                            scopeExplicit = true,
+                            needsMissingDetails = false
+                        )
+                        confirmPendingAction(liab, expectedUid)
+                    }
+                    "FOR_ME" -> {
+                        val party = pending.partyName.trim()
+                        if (party.isBlank()) {
+                            return AssistantExecutionOutcome.Reply(
+                                text = "اكتب اسم الشخص المطلوب تسجيل المبلغ عليه في خانة الاسم ثم اضغط تأكيد.",
+                                pendingAction = pending
+                            )
+                        }
+                        val rec = PendingAssistantAction.CreateReceivable(
+                            actionId = pending.actionId,
+                            partyName = party,
+                            amountMinor = pending.amountMinor,
+                            currency = pending.currency,
+                            scope = FinancialScope.COMPANY,
+                            description = pending.description.ifBlank { "حساب لينا عند $party" }
+                        )
+                        confirmPendingAction(rec, expectedUid)
+                    }
+                    else -> {
+                        val txType = if (choice == "INCOME") TransactionType.INCOME else TransactionType.EXPENSE
+                        val createTx = PendingAssistantAction.CreateTransaction(
+                            actionId = pending.actionId,
+                            txType = txType,
+                            scope = if (pending.account.scope == FinancialScope.PERSONAL.name) TxScope.PERSONAL else TxScope.COMPANY,
+                            amountMinor = pending.amountMinor,
+                            currency = pending.account.currency,
+                            category = if (txType == TransactionType.INCOME) "اللي داخل" else "اللي خارج",
+                            description = pending.description.ifBlank { "${txType.arabicLabel} (${MoneyMath.formatMoney(pending.amountMinor)})" },
+                            paymentMethod = PaymentMethod.CASH,
+                            account = pending.account
+                        )
+                        confirmPendingAction(createTx, expectedUid)
+                    }
+                }
+            }
         }
     }
 
@@ -797,7 +935,7 @@ class AssistantCommandEngine(
         }
     }
 
-    private fun preparePayLiability(
+    private suspend fun preparePayLiability(
         parsed: ParsedAssistantCommand,
         snapshot: LiveFinancialSnapshot
     ): AssistantExecutionOutcome {
@@ -805,11 +943,20 @@ class AssistantCommandEngine(
             it.status != LiabilityStatus.SETTLED.name && it.remainingAmountMinor > 0L
         }
         if (openLiabilities.isEmpty()) {
+            // If user said "تصفية 500 لحساب فلان" with an amount and no open liabilities, treat as settlement expense
+            if ((parsed.amountMinor ?: 0L) > 0L) {
+                val fallbackTx = parsed.copy(
+                    kind = ParsedIntentKind.PREPARE_CREATE_TX,
+                    txType = TransactionType.SUPPLIER_PAYMENT,
+                    category = "تصفية / تسوية",
+                    description = parsed.rawText
+                )
+                return prepareCreateTransaction(fallbackTx, snapshot)
+            }
             return AssistantExecutionOutcome.Reply("لا توجد التزامات قائمة غير مسددة في قاعدة البيانات حالياً.")
         }
-        val activeAccounts = snapshot.accounts.filter { !it.archived }
-        if (activeAccounts.isEmpty()) {
-            return AssistantExecutionOutcome.Reply("لا توجد خزينة أو حساب بنكي متاح لتنفيذ السداد. أضف حساباً أولاً.")
+        val activeAccounts = snapshot.accounts.filter { !it.archived }.ifEmpty {
+            listOf(repository.ensureDefaultAccount(FinancialScope.COMPANY))
         }
 
         val targetLiab = openLiabilities.firstOrNull { liab ->
@@ -841,22 +988,68 @@ class AssistantCommandEngine(
         )
         return AssistantExecutionOutcome.Reply(
             text = buildString {
-                appendLine("تم تجهيز عملية سداد الالتزام — يرجى التأكيد قبل التنفيذ:")
+                appendLine("تم تجهيز عملية سداد / تصفية الالتزام — يرجى التأكيد قبل التنفيذ:")
                 pending.summaryLines.forEach { appendLine("• $it") }
             }.trim(),
             pendingAction = pending
         )
     }
 
-    private fun prepareCreateTransaction(
+    private fun prepareCreateReceivable(parsed: ParsedAssistantCommand): AssistantExecutionOutcome {
+        val amountMinor = parsed.amountMinor
+        if (amountMinor == null || amountMinor <= 0L) {
+            return AssistantExecutionOutcome.Reply(
+                "لتسجيل حساب لينا عند شخص، اذكر المبلغ والاسم (مثال: «لينا عند سالم ألفين جنيه»)."
+            )
+        }
+        val pending = PendingAssistantAction.CreateReceivable(
+            partyName = parsed.partyName.ifBlank { parsed.creditorName },
+            amountMinor = amountMinor,
+            currency = parsed.currency,
+            scope = parsed.liabilityScope ?: FinancialScope.COMPANY,
+            description = parsed.description.ifBlank { "حساب لينا: ${parsed.rawText}" }
+        )
+        return AssistantExecutionOutcome.Reply(
+            text = buildString {
+                appendLine("تم تجهيز تسجيل حساب لينا — راجع وأكّد للحفظ:")
+                pending.summaryLines.forEach { appendLine("• $it") }
+            }.trim(),
+            pendingAction = pending
+        )
+    }
+
+    private suspend fun prepareChooseTransactionKind(
         parsed: ParsedAssistantCommand,
         snapshot: LiveFinancialSnapshot
     ): AssistantExecutionOutcome {
-        val activeAccounts = snapshot.accounts.filter { !it.archived }
-        if (activeAccounts.isEmpty()) {
-            return AssistantExecutionOutcome.Reply(
-                "لا يمكن تسجيل معاملة لأن قاعدة البيانات لا تحتوي على أي خزينة أو حساب بنكي بعد. يرجى إضافة حساب أولاً من قسم «الخزينة والبنوك»."
-            )
+        val amountMinor = parsed.amountMinor ?: return AssistantExecutionOutcome.Reply(
+            "اذكر المبلغ بوضوح بالأرقام أو الكلام (مثال: «خمسة»، «خمسين جنيه»، «صرفت 500»)."
+        )
+        val activeAccounts = snapshot.accounts.filter { !it.archived }.ifEmpty {
+            listOf(repository.ensureDefaultAccount(FinancialScope.COMPANY))
+        }
+        val chosenAccount = activeAccounts.first()
+        val pending = PendingAssistantAction.ChooseTransactionKind(
+            amountMinor = amountMinor,
+            currency = parsed.currency.ifBlank { chosenAccount.currency },
+            description = parsed.description.ifBlank { parsed.rawText },
+            rawPrompt = parsed.rawText,
+            account = chosenAccount
+        )
+        return AssistantExecutionOutcome.Reply(
+            text = "سمعت المبلغ: ${MoneyMath.formatMoney(amountMinor, pending.currency)} — اختر التصنيف بالأسفل (اللي داخل، اللي خارج، علينا، أو لينا) ثم اضغط تأكيد.",
+            pendingAction = pending
+        )
+    }
+
+    private suspend fun prepareCreateTransaction(
+        parsed: ParsedAssistantCommand,
+        snapshot: LiveFinancialSnapshot
+    ): AssistantExecutionOutcome {
+        val targetScope = parsed.scope ?: TxScope.COMPANY
+        val defaultScope = if (targetScope == TxScope.PERSONAL) FinancialScope.PERSONAL else FinancialScope.COMPANY
+        val activeAccounts = snapshot.accounts.filter { !it.archived }.ifEmpty {
+            listOf(repository.ensureDefaultAccount(defaultScope))
         }
 
         val amountMinor = parsed.amountMinor
@@ -866,7 +1059,6 @@ class AssistantCommandEngine(
             )
         }
 
-        val targetScope = parsed.scope ?: TxScope.COMPANY
         val scopeMatched = activeAccounts.filter {
             (targetScope == TxScope.PERSONAL && it.scope == FinancialScope.PERSONAL.name) ||
                 (targetScope != TxScope.PERSONAL && it.scope == FinancialScope.COMPANY.name)
@@ -1217,6 +1409,53 @@ class AssistantCommandEngine(
                     )
                 }
             }
+            if (pendingAction is PendingAssistantAction.ChooseTransactionKind) {
+                val chosenTxType = when {
+                    EXPENSE_KEYWORDS.any { norm.contains(it) } || norm.contains("خارج") -> TransactionType.EXPENSE
+                    INCOME_KEYWORDS.any { norm.contains(it) } || norm.contains("داخل") -> TransactionType.INCOME
+                    else -> null
+                }
+                if (chosenTxType != null) {
+                    return ParsedAssistantCommand(
+                        kind = ParsedIntentKind.PREPARE_CREATE_TX,
+                        rawText = pendingAction.rawPrompt,
+                        normalizedText = norm,
+                        txType = chosenTxType,
+                        scope = TxScope.COMPANY,
+                        currency = pendingAction.currency,
+                        amountMinor = pendingAction.amountMinor,
+                        description = pendingAction.description,
+                        category = if (chosenTxType == TransactionType.INCOME) "اللي داخل" else "اللي خارج"
+                    )
+                }
+                if (norm.contains("علينا") || norm.contains("عليا") || norm.contains("دين") || norm.contains("التزام")) {
+                    val (_, creditor) = extractLiabilityTitleAndCreditor(arabicNormalizedNumbers)
+                    return ParsedAssistantCommand(
+                        kind = ParsedIntentKind.PREPARE_CREATE_LIABILITY,
+                        rawText = rawText,
+                        normalizedText = norm,
+                        amountMinor = pendingAction.amountMinor,
+                        currency = pendingAction.currency,
+                        liabilityScope = FinancialScope.COMPANY,
+                        liabilityScopeExplicit = false,
+                        liabilityCategory = LiabilityCategory.COMPANY_DEBT,
+                        liabilityTitle = if (creditor.isNotBlank()) "دين لصالح $creditor" else pendingAction.description,
+                        creditorName = creditor
+                    )
+                }
+                if (norm.contains("لينا") || norm.contains("ليا") || norm.contains("لي عند") || norm.contains("مستحق")) {
+                    val party = extractReceivableParty(arabicNormalizedNumbers)
+                    return ParsedAssistantCommand(
+                        kind = ParsedIntentKind.PREPARE_CREATE_RECEIVABLE,
+                        rawText = rawText,
+                        normalizedText = norm,
+                        amountMinor = pendingAction.amountMinor,
+                        currency = pendingAction.currency,
+                        partyName = party,
+                        description = pendingAction.description
+                    )
+                }
+            }
         }
 
         val txNumberMatch = TX_NUMBER_REGEX.find(arabicNormalizedNumbers)?.value?.uppercase(Locale.US)
@@ -1229,7 +1468,12 @@ class AssistantCommandEngine(
 
         val hasExplicitRecordVerb = CREATE_VERBS.any { hasWord(norm, it) }
         val hasPayVerb = PAY_VERBS.any { hasWord(norm, it) }
-        val mentionsLiability = LIABILITY_KEYWORDS.any { matchesArabicKeywordToken(norm, it) }
+        val mentionsOnMe = norm.contains("عليا") || norm.contains("علينا") || norm.contains("له عندي")
+        val mentionsReceivable = norm.contains("لينا عند") || norm.contains("ليا عند") || norm.contains("لي عند") ||
+            norm.contains("مستحق لينا") || norm.contains("حساب لينا") ||
+            ((norm.contains("لينا") || norm.contains("ليا")) && norm.contains("عند"))
+        val mentionsLiability = LIABILITY_KEYWORDS.any { matchesArabicKeywordToken(norm, it) } ||
+            (mentionsOnMe && !mentionsReceivable)
         val isQuery = !hasExplicitRecordVerb && !hasPayVerb && hasAnyWord(norm, QUERY_HINTS)
 
         // Delete Transaction
@@ -1259,6 +1503,37 @@ class AssistantCommandEngine(
                 targetTxNumber = txNumberMatch,
                 useLatestTx = useLatestTx,
                 newDescription = newDesc
+            )
+        }
+
+        // Settlement ("تصفية" / "تسوية" / "سداد") without explicit liability word
+        if (hasPayVerb && !mentionsLiability && !mentionsReceivable) {
+            val extractedAmt = extractAmountMinor(textWithoutTxNumber)
+            if (extractedAmt != null && extractedAmt > 0L) {
+                val (_, creditor) = extractLiabilityTitleAndCreditor(textWithoutTxNumber)
+                return ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_PAY_LIABILITY,
+                    rawText = rawText,
+                    normalizedText = norm,
+                    amountMinor = extractedAmt,
+                    creditorName = creditor
+                )
+            }
+        }
+
+        // Receivable ("لينا عند سالم الفين جنيه")
+        if (mentionsReceivable && !isQuery) {
+            val extractedAmt = extractAmountMinor(textWithoutTxNumber)
+            val party = extractReceivableParty(textWithoutTxNumber)
+            return ParsedAssistantCommand(
+                kind = ParsedIntentKind.PREPARE_CREATE_RECEIVABLE,
+                rawText = rawText,
+                normalizedText = norm,
+                amountMinor = extractedAmt,
+                currency = extractCurrency(norm),
+                partyName = party,
+                liabilityScope = if (norm.contains("شخصي")) FinancialScope.PERSONAL else FinancialScope.COMPANY,
+                description = cleanTransactionDescription(arabicNormalizedNumbers).ifBlank { rawText }
             )
         }
 
@@ -1387,12 +1662,15 @@ class AssistantCommandEngine(
             )
         }
 
-        // Create Expense / Income transaction
+        // Create Expense / Income transaction OR bare spoken/numeric amount ("سجل لي خمسة" / "خمسة")
         val isExpenseIntent = EXPENSE_KEYWORDS.any { norm.contains(it) }
         val isIncomeIntent = INCOME_KEYWORDS.any { norm.contains(it) }
+        val quickAmountMinor = if (!isQuery && !hasAnyWord(norm, ANALYTICAL_HINTS)) {
+            extractAmountMinor(textWithoutTxNumber)
+        } else null
 
-        if (hasExplicitRecordVerb || isExpenseIntent || isIncomeIntent) {
-            val extractedAmount = extractAmountMinor(textWithoutTxNumber)
+        if (hasExplicitRecordVerb || isExpenseIntent || isIncomeIntent || (quickAmountMinor != null && quickAmountMinor > 0L && norm.split(' ').size <= 6)) {
+            val extractedAmount = quickAmountMinor ?: extractAmountMinor(textWithoutTxNumber)
             val txType = when {
                 norm.contains("تحصيل") || norm.contains("قبضت") || norm.contains("حصلت") -> TransactionType.COLLECTION
                 norm.contains("سداد مورد") || norm.contains("دفعت للمورد") -> TransactionType.SUPPLIER_PAYMENT
@@ -1407,7 +1685,7 @@ class AssistantCommandEngine(
                         kind = ParsedIntentKind.UNKNOWN_NEEDS_CLARIFICATION,
                         rawText = rawText,
                         normalizedText = norm,
-                        clarificationReason = "لتسجيل ${txType.arabicLabel}، يرجى تحديد المبلغ بالأرقام مع الوصف (مثال: «سجّل ${txType.arabicLabel} بقيمة 500 جنيه»)."
+                        clarificationReason = "لتسجيل ${txType.arabicLabel}، يرجى تحديد المبلغ (مثال: «سجّل ${txType.arabicLabel} 500 جنيه» أو «صرفت خمسمية»)."
                     )
                 }
 
@@ -1436,6 +1714,16 @@ class AssistantCommandEngine(
                     accountHint = accountHint,
                     description = cleanDesc.ifBlank { "${txType.arabicLabel}: $rawText" },
                     category = category
+                )
+            } else if (extractedAmount != null && extractedAmount > 0L) {
+                val cleanDesc = cleanTransactionDescription(arabicNormalizedNumbers)
+                return ParsedAssistantCommand(
+                    kind = ParsedIntentKind.PREPARE_CHOOSE_TX_KIND,
+                    rawText = rawText,
+                    normalizedText = norm,
+                    currency = extractCurrency(norm),
+                    amountMinor = extractedAmount,
+                    description = cleanDesc.ifBlank { rawText }
                 )
             }
         }
@@ -1477,36 +1765,59 @@ class AssistantCommandEngine(
     }
 
     private fun extractLiabilityTitleAndCreditor(text: String): Pair<String, String> {
-        // Explicit "لصالح <creditor>" / "للمورد <creditor>" / "لبنك <creditor>"
-        val creditorMarker = Regex("(?:لصالح|لـ|للمورد|لبنك|على|عند|تجاه)\\s+([^\\-،,]+)")
-        val markerMatch = creditorMarker.find(text)
+        val noiseWords = setOf(
+            "سجل", "سجّل", "اضف", "أضف", "اكتب", "دون", "دوّن",
+            "لي", "ليا", "لينا", "لنا", "لدي", "علي", "عليا", "علينا",
+            "الآن", "الان", "جديد", "جديدة", "التزام", "مالي", "دين", "قسط", "شيك", "كمبيالة",
+            "بقيمة", "بقيمه", "بمبلغ", "مبلغ", "قدرها", "قدره",
+            "جنيهات", "جنيه", "جنيها", "مصرى", "مصري", "دولار", "ريال", "يورو",
+            "الشركة", "للشركة", "شخصي", "شخصية", "خاص"
+        )
 
-        val cleanedWhole = text
-            .replace(Regex("(?:سجل|سجّل|اضف|أضف|اكتب|دون|دوّن|لي|لنا|لدي|علي|علينا|الآن|الان|جديد|جديدة|التزام مالي|التزام|دين|قسط|شيك|كمبيالة|مالي|بقيمة|بقيمه|بمبلغ|مبلغ|قدرها|قدره|جنيهات|جنيه|جنيها|مصرى|مصري|دولار|ريال|يورو|على الشركة|الشركة|للشركة|شخصي|شخصية|حساب شخصي)"), " ")
-            .replace(AMOUNT_REGEX, " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-
-        if (markerMatch != null) {
-            val rawCred = markerMatch.groupValues[1]
-                .replace(Regex("(?:للشركة|الشركة|شخصي|شخصية|حساب شخصي)$"), "")
-                .trim()
-            val prefix = cleanedWhole
-                .replace(markerMatch.value, "")
+        fun stripNoise(raw: String): String {
+            return raw
+                .replace(AMOUNT_REGEX, " ")
+                .split(Regex("\\s+"))
+                .filter { tok ->
+                    val cleanTok = tok.trim(' ', '-', '—', ':', '،', ',')
+                    cleanTok.isNotBlank() &&
+                        cleanTok !in noiseWords &&
+                        !ArabicNumberParser.isStandaloneNumberWord(cleanTok)
+                }
+                .joinToString(" ")
                 .trim(' ', '-', '—', ':', '،', ',')
+        }
+
+        // 1. Explicit "لصالح <creditor>" / "للمورد <creditor>" / "لبنك <creditor>"
+        val creditorMarker = Regex("(?:^|\\s)(?:لصالح|لـ|للمورد|لبنك|عند|تجاه)\\s+([^\\-،,]+)")
+        val markerMatch = creditorMarker.find(text)
+        if (markerMatch != null) {
+            val rawCred = stripNoise(markerMatch.groupValues[1])
+            val prefix = stripNoise(text.replace(markerMatch.value, " "))
             if (rawCred.isNotBlank()) {
                 val title = prefix.ifBlank { "التزام مالي - $rawCred" }
                 return title to rawCred
             }
         }
 
-        val parts = text.split(Regex("[-—،,]+"))
-            .map { seg ->
-                seg.replace(Regex("(?:سجل|سجّل|اضف|أضف|اكتب|دون|دوّن|لي|لنا|لدي|علي|علينا|الآن|الان|جديد|جديدة|التزام مالي|التزام|دين|قسط|شيك|كمبيالة|مالي|بقيمة|بقيمه|بمبلغ|مبلغ|قدرها|قدره|جنيهات|جنيه|جنيها|مصرى|مصري|دولار|ريال|يورو|للشركة|الشركة|حساب الشركة|شخصي|شخصية|حساب شخصي)"), " ")
-                    .replace(AMOUNT_REGEX, " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
+        // 2. Spoken "عليا خمسمية لمحمد" -> word starting with 'ل' after an amount/debt word
+        val lPrefixMarker = Regex("(?:^|\\s)ل([\\p{L}]{2,}(?:\\s+[\\p{L}]{2,})?)")
+        val lMatch = lPrefixMarker.findAll(text).firstOrNull { match ->
+            val wholeToken = match.value.trim()
+            val normWhole = normalizeArabic(wholeToken)
+            normWhole !in setOf("لي", "ليا", "لينا", "لنا", "لدي", "للشركه", "لنفسي", "لصالح", "للمورد", "لبنك")
+        }
+        if (lMatch != null) {
+            val rawCred = stripNoise(lMatch.groupValues[1])
+            val prefix = stripNoise(text.replace(lMatch.value, " "))
+            if (rawCred.isNotBlank()) {
+                val title = prefix.ifBlank { "دين لصالح $rawCred" }
+                return title to rawCred
             }
+        }
+
+        val parts = text.split(Regex("[-—،,]+"))
+            .map { stripNoise(it) }
             .filter { it.isNotBlank() && it.length >= 2 }
 
         return when {
@@ -1516,11 +1827,20 @@ class AssistantCommandEngine(
         }
     }
 
-    private fun extractAmountMinor(text: String): Long? {
-        val cleaned = text.replace(",", "").replace("٬", "")
-        val match = AMOUNT_REGEX.find(cleaned)?.groupValues?.getOrNull(1) ?: return null
-        return MoneyMath.parseToMinor(match)
+    private fun extractReceivableParty(text: String): String {
+        val marker = Regex("(?:عند|من)\\s+([^\\-،,0-9]+)")
+        val m = marker.find(text)
+        if (m != null) {
+            val candidate = m.groupValues[1]
+                .replace(Regex("(?:بقيمة|بمبلغ|مبلغ|جنيهات|جنيه|جنيها|مصري|مصرى|دولار|ريال|الفين|ألفين|الاف|آلاف|الف|ألف|خمسه|خمسة|خمسين|خمسميه|خمسمية|عشره|عشرة|ميه|مئة|مائة).*$"), "")
+                .trim()
+            if (candidate.length >= 2) return candidate.split(Regex("\\s+")).take(3).joinToString(" ")
+        }
+        return ""
     }
+
+    private fun extractAmountMinor(text: String): Long? =
+        ArabicNumberParser.extractAmountMinor(text)
 
     private fun extractIntegerCount(text: String): Int? {
         val m = COUNT_REGEX.find(text)?.value ?: return null
@@ -1691,7 +2011,7 @@ class AssistantCommandEngine(
         private val CANCEL_WORDS = setOf("الغاء", "لا", "تراجع", "ارفض", "الغي")
         private val QUERY_HINTS = listOf("اعرض", "عرض", "كم", "ما هو", "ما هي", "اجمالي", "مجموع", "وريني", "هات", "استعرض", "قائمه")
         private val CREATE_VERBS = listOf("سجل", "سجلي", "تسجيل", "اضف", "اضيف", "اضافه", "اكتب", "دون", "انشئ", "قيد", "صرفت", "دفعت", "اشتريت", "قبضت", "حصلت", "استلمت", "بعت")
-        private val PAY_VERBS = listOf("سدد", "سددت", "سداد", "ادفع", "دفعت")
+        private val PAY_VERBS = listOf("سدد", "سددت", "سداد", "ادفع", "دفعت", "تصفيه", "صفيت", "تسويه", "سويت")
         private val DELETE_VERBS = listOf("احذف", "حذف", "امسح", "مسح", "ازاله", "الغاء")
         private val EDIT_VERBS = listOf("عدل", "تعديل", "غير", "تغيير", "تحديث")
         private val LIABILITY_KEYWORDS = listOf("التزام", "التزامات", "دين", "ديون", "ديوني", "قسط", "اقساط", "شيك", "شيكات", "كمبياله", "كمبيالات", "مديونيه", "قرض", "قروض")

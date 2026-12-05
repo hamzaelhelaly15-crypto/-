@@ -6,6 +6,14 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -16,17 +24,23 @@ import com.example.data.model.CateringCosting
 import com.example.data.model.ContactRecord
 import com.example.data.model.ExportCosting
 import com.example.data.model.FinancialAccount
+import com.example.data.model.FinancialScope
 import com.example.data.model.InventoryItem
 import com.example.data.model.LiabilityRecord
 import com.example.data.model.ProjectRecord
 import com.example.data.model.RecipeIngredient
 import com.example.data.model.RecipeRecord
+import com.example.data.model.SettlementLineItem
+import com.example.data.model.SettlementStatementRecord
+import com.example.data.model.StockMovement
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 
 data class BackupSnapshot(
@@ -690,6 +704,505 @@ object BackupExportService {
             Result.failure(e)
         } finally {
             runCatching { doc.close() }
+        }
+    }
+
+    fun buildFinancialReportPdfBytes(
+        reportTitle: String,
+        lines: List<String>
+    ): ByteArray {
+        val doc = PdfDocument()
+        return try {
+            val pageWidth = 595
+            val pageHeight = 842
+            val margin = 40f
+
+            val titlePaint = TextPaint().apply {
+                color = Color.parseColor("#4A148C")
+                textSize = 18f
+                isFakeBoldText = true
+            }
+            val subtitlePaint = TextPaint().apply {
+                color = Color.parseColor("#0066FF")
+                textSize = 12f
+                isFakeBoldText = true
+            }
+            val bodyPaint = TextPaint().apply {
+                color = Color.parseColor("#1C1B1F")
+                textSize = 11.5f
+            }
+            val linePaint = Paint().apply {
+                color = Color.parseColor("#D4AF37")
+                strokeWidth = 2f
+            }
+
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            var canvas: Canvas = page.canvas
+
+            fun drawHeader(c: Canvas) {
+                val headerTitle = "الشركة الوطنية اللوجستية | المدير المالي الذكي"
+                val header = StaticLayout.Builder.obtain(
+                    headerTitle, 0, headerTitle.length, titlePaint, (pageWidth - 2 * margin).toInt()
+                ).setTextDirection(TextDirectionHeuristics.RTL)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+                c.save()
+                c.translate(margin, 32f)
+                header.draw(c)
+                c.restore()
+
+                val subTitle = "$reportTitle — تاريخ الإصدار: ${MoneyMath.formatDateTime(System.currentTimeMillis())}"
+                val sub = StaticLayout.Builder.obtain(
+                    subTitle, 0, subTitle.length, subtitlePaint, (pageWidth - 2 * margin).toInt()
+                ).setTextDirection(TextDirectionHeuristics.RTL)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+                c.save()
+                c.translate(margin, 62f)
+                sub.draw(c)
+                c.restore()
+
+                c.drawLine(margin, 88f, pageWidth - margin, 88f, linePaint)
+            }
+
+            drawHeader(canvas)
+            var y = 104f
+
+            for (line in lines) {
+                val layout = StaticLayout.Builder.obtain(
+                    line, 0, line.length, bodyPaint, (pageWidth - 2 * margin).toInt()
+                ).setTextDirection(TextDirectionHeuristics.RTL)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+
+                if (y + layout.height > pageHeight - 40f) {
+                    doc.finishPage(page)
+                    pageNum++
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                    canvas = page.canvas
+                    drawHeader(canvas)
+                    y = 104f
+                }
+
+                canvas.save()
+                canvas.translate(margin, y)
+                layout.draw(canvas)
+                canvas.restore()
+                y += layout.height + 8f
+            }
+
+            doc.finishPage(page)
+            val baos = ByteArrayOutputStream()
+            doc.writeTo(baos)
+            baos.toByteArray()
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    fun writeSettlementPdfToUri(
+        context: Context,
+        uri: Uri,
+        statement: SettlementStatementRecord
+    ): Result<Unit> = try {
+        val bytes = buildSettlementPdfBytes(statement)
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(bytes)
+        } ?: error("تعذر فتح مسار حفظ PDF")
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    fun buildSettlementPdfBytes(statement: SettlementStatementRecord): ByteArray {
+        val doc = PdfDocument()
+        return try {
+            val pageWidth = 595
+            val pageHeight = 842
+            val margin = 34f
+            val contentWidth = pageWidth - 2f * margin // 527px
+
+            // RTL column widths from right to left: index(30) | period/cat(130) | description(262) | amount(105)
+            val colAmountW = 105f
+            val colDescW = 262f
+            val colCatW = 130f
+            val colIdxW = 30f
+            val xAmount = margin
+            val xDesc = xAmount + colAmountW
+            val xCat = xDesc + colDescW
+            val xIdx = xCat + colCatW
+
+            val titlePaint = TextPaint().apply {
+                color = Color.parseColor("#4A148C")
+                textSize = 16f
+                isFakeBoldText = true
+            }
+            val metaPaint = TextPaint().apply {
+                color = Color.parseColor("#0055CC")
+                textSize = 10.5f
+                isFakeBoldText = true
+            }
+            val sectionHeaderPaint = TextPaint().apply {
+                color = Color.WHITE
+                textSize = 12f
+                isFakeBoldText = true
+            }
+            val thPaint = TextPaint().apply {
+                color = Color.parseColor("#2E1065")
+                textSize = 10f
+                isFakeBoldText = true
+            }
+            val cellPaint = TextPaint().apply {
+                color = Color.parseColor("#1C1B1F")
+                textSize = 9.5f
+            }
+            val cellBoldPaint = TextPaint().apply {
+                color = Color.parseColor("#1C1B1F")
+                textSize = 10f
+                isFakeBoldText = true
+            }
+            val netGreenPaint = TextPaint().apply {
+                color = Color.parseColor("#0B7A3E")
+                textSize = 12f
+                isFakeBoldText = true
+            }
+            val netRedPaint = TextPaint().apply {
+                color = Color.parseColor("#B00020")
+                textSize = 12f
+                isFakeBoldText = true
+            }
+            val borderPaint = Paint().apply {
+                color = Color.parseColor("#B8B2CC")
+                style = Paint.Style.STROKE
+                strokeWidth = 0.8f
+            }
+            val goldLinePaint = Paint().apply {
+                color = Color.parseColor("#D4AF37")
+                strokeWidth = 2f
+            }
+            val sectionBgPaint = Paint().apply { style = Paint.Style.FILL }
+            val rowFillPaint = Paint().apply { style = Paint.Style.FILL }
+
+            fun makeRtlLayout(text: String, paint: TextPaint, widthPx: Int): StaticLayout =
+                StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(16))
+                    .setTextDirection(TextDirectionHeuristics.RTL)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .build()
+
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            var canvas = page.canvas
+
+            fun drawPageHeader(c: Canvas): Float {
+                val h1 = "الشركة الوطنية اللوجستية | المدير المالي الذكي"
+                val l1 = makeRtlLayout(h1, titlePaint, contentWidth.toInt())
+                c.save()
+                c.translate(margin, 24f)
+                l1.draw(c)
+                c.restore()
+
+                val titleStr = "${statement.title.ifBlank { "كشف حساب وتسوية (لنا وعلينا)" }} — الجهة: ${statement.partyName} (${FinancialScope.safeValueOf(statement.scope).arabicLabel})"
+                val l2 = makeRtlLayout(titleStr, metaPaint, contentWidth.toInt())
+                c.save()
+                c.translate(margin, 46f)
+                l2.draw(c)
+                c.restore()
+
+                val dateStr = "تاريخ الإصدار: ${MoneyMath.formatDateTime(System.currentTimeMillis())} | صفحة $pageNum"
+                val l3 = makeRtlLayout(dateStr, cellPaint, contentWidth.toInt())
+                c.save()
+                c.translate(margin, 63f)
+                l3.draw(c)
+                c.restore()
+
+                c.drawLine(margin, 80f, pageWidth - margin, 80f, goldLinePaint)
+                return 92f
+            }
+
+            var y = drawPageHeader(canvas)
+
+            fun ensureSpace(neededHeight: Float) {
+                if (y + neededHeight > pageHeight - 36f) {
+                    doc.finishPage(page)
+                    pageNum++
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                    canvas = page.canvas
+                    y = drawPageHeader(canvas)
+                }
+            }
+
+            fun drawTableRow(
+                c1Idx: String,
+                c2Cat: String,
+                c3Desc: String,
+                c4Amount: String,
+                bgColor: Int,
+                textPaint: TextPaint,
+                amountPaint: TextPaint = textPaint
+            ) {
+                val pad = 5f
+                val lIdx = makeRtlLayout(c1Idx, textPaint, (colIdxW - 2 * pad).toInt())
+                val lCat = makeRtlLayout(c2Cat, textPaint, (colCatW - 2 * pad).toInt())
+                val lDesc = makeRtlLayout(c3Desc, textPaint, (colDescW - 2 * pad).toInt())
+                val lAmt = makeRtlLayout(c4Amount, amountPaint, (colAmountW - 2 * pad).toInt())
+                val rowH = maxOf(lIdx.height, lCat.height, lDesc.height, lAmt.height) + 10f
+
+                ensureSpace(rowH)
+
+                rowFillPaint.color = bgColor
+                canvas.drawRect(margin, y, margin + contentWidth, y + rowH, rowFillPaint)
+                canvas.drawRect(xAmount, y, xAmount + colAmountW, y + rowH, borderPaint)
+                canvas.drawRect(xDesc, y, xDesc + colDescW, y + rowH, borderPaint)
+                canvas.drawRect(xCat, y, xCat + colCatW, y + rowH, borderPaint)
+                canvas.drawRect(xIdx, y, xIdx + colIdxW, y + rowH, borderPaint)
+
+                fun drawInCell(x: Float, layout: StaticLayout) {
+                    canvas.save()
+                    canvas.translate(x + pad, y + 5f)
+                    layout.draw(canvas)
+                    canvas.restore()
+                }
+                drawInCell(xAmount, lAmt)
+                drawInCell(xDesc, lDesc)
+                drawInCell(xCat, lCat)
+                drawInCell(xIdx, lIdx)
+
+                y += rowH
+            }
+
+            fun drawSectionBanner(title: String, bannerHex: String) {
+                ensureSpace(48f)
+                sectionBgPaint.color = Color.parseColor(bannerHex)
+                canvas.drawRect(margin, y, margin + contentWidth, y + 24f, sectionBgPaint)
+                val l = makeRtlLayout(title, sectionHeaderPaint, (contentWidth - 12f).toInt())
+                canvas.save()
+                canvas.translate(margin + 6f, y + 4f)
+                l.draw(canvas)
+                canvas.restore()
+                y += 24f
+            }
+
+            fun drawItemsTable(
+                sectionTitle: String,
+                bannerHex: String,
+                col2Header: String,
+                col3Header: String,
+                col4Header: String,
+                items: List<SettlementLineItem>,
+                totalLabel: String,
+                totalMinor: Long,
+                totalBgHex: String
+            ) {
+                drawSectionBanner(sectionTitle, bannerHex)
+                drawTableRow(
+                    c1Idx = "م",
+                    c2Cat = col2Header,
+                    c3Desc = col3Header,
+                    c4Amount = col4Header,
+                    bgColor = Color.parseColor("#EDE7F6"),
+                    textPaint = thPaint
+                )
+                if (items.isEmpty()) {
+                    drawTableRow(
+                        c1Idx = "—",
+                        c2Cat = "لا توجد بنود",
+                        c3Desc = "لم يتم إدراج بنود في هذا القسم",
+                        c4Amount = MoneyMath.formatMoney(0L, statement.currency),
+                        bgColor = Color.WHITE,
+                        textPaint = cellPaint
+                    )
+                } else {
+                    items.forEachIndexed { idx, item ->
+                        val bg = if (idx % 2 == 0) Color.WHITE else Color.parseColor("#F8F6FC")
+                        val descWithNotes = if (item.notes.isNotBlank()) "${item.description} (${item.notes})" else item.description
+                        drawTableRow(
+                            c1Idx = "${idx + 1}",
+                            c2Cat = item.categoryOrPeriod,
+                            c3Desc = descWithNotes,
+                            c4Amount = MoneyMath.formatMoney(item.amountMinor, statement.currency),
+                            bgColor = bg,
+                            textPaint = cellPaint,
+                            amountPaint = cellBoldPaint
+                        )
+                    }
+                }
+                drawTableRow(
+                    c1Idx = "—",
+                    c2Cat = "الإجمالي",
+                    c3Desc = totalLabel,
+                    c4Amount = MoneyMath.formatMoney(totalMinor, statement.currency),
+                    bgColor = Color.parseColor(totalBgHex),
+                    textPaint = cellBoldPaint
+                )
+                y += 12f
+            }
+
+            // Section 1: Credits ("اللي لينا")
+            drawItemsTable(
+                sectionTitle = "أولاً: كشف المستحقات والعمولات (اللي لينا)",
+                bannerHex = "#4A148C",
+                col2Header = "الفترة / التصنيف",
+                col3Header = "البيان والملاحظات",
+                col4Header = "القيمة (${statement.currency})",
+                items = statement.credits,
+                totalLabel = "إجمالي المستحقات (لنا) قبل خصم المسحوبات",
+                totalMinor = statement.totalCreditsMinor,
+                totalBgHex = "#E8F5E9"
+            )
+
+            // Section 2: Debits ("اللي علينا / المخصوم")
+            drawItemsTable(
+                sectionTitle = "ثانياً: كشف المسحوبات والسلف والمصروفات (المخصوم / اللي علينا)",
+                bannerHex = "#1E3A8A",
+                col2Header = "التصنيف",
+                col3Header = "البيان وتفاصيل الحركة",
+                col4Header = "القيمة (${statement.currency})",
+                items = statement.debits,
+                totalLabel = "إجمالي المسحوبات والسلف والمصروفات المطلوب خصمها",
+                totalMinor = statement.totalDebitsMinor,
+                totalBgHex = "#FFEBEE"
+            )
+
+            // Section 3: Final Summary
+            val net = statement.netBalanceMinor
+            val netLabel = when {
+                net > 0L -> "الفرق / صافي الحساب المستحق لنا"
+                net < 0L -> "الفرق / صافي الحساب المستحق علينا"
+                else -> "صافي الحساب (متوازن - صفر)"
+            }
+            val netExplanation = when {
+                net > 0L -> "رصيد متبقٍ لصالحنا بعد خصم المسحوبات والسلف من المستحقات"
+                net < 0L -> "رصيد متبقٍ علينا لصالح الجهة بعد مقاصة المستحقات والمسحوبات"
+                else -> "تمت التسوية بالكامل دون رصيد متبقٍ"
+            }
+
+            drawSectionBanner("ثالثاً: الخلاصة والفرق والحساب النهائي", "#7C5800")
+            drawTableRow(
+                c1Idx = "1",
+                c2Cat = "إجمالي المستحقات (لنا)",
+                c3Desc = "مجموع بنود القسم الأول (${statement.credits.size} بند)",
+                c4Amount = MoneyMath.formatMoney(statement.totalCreditsMinor, statement.currency),
+                bgColor = Color.WHITE,
+                textPaint = cellBoldPaint
+            )
+            drawTableRow(
+                c1Idx = "2",
+                c2Cat = "إجمالي المسحوبات والخصومات",
+                c3Desc = "مجموع المسحوبات والسلف والمصروفات (${statement.debits.size} بند)",
+                c4Amount = MoneyMath.formatMoney(statement.totalDebitsMinor, statement.currency),
+                bgColor = Color.parseColor("#F8F6FC"),
+                textPaint = cellBoldPaint
+            )
+            drawTableRow(
+                c1Idx = "=",
+                c2Cat = netLabel,
+                c3Desc = netExplanation,
+                c4Amount = MoneyMath.formatMoney(kotlin.math.abs(net), statement.currency),
+                bgColor = if (net >= 0L) Color.parseColor("#E8F5E9") else Color.parseColor("#FFEBEE"),
+                textPaint = cellBoldPaint,
+                amountPaint = if (net >= 0L) netGreenPaint else netRedPaint
+            )
+
+            if (statement.notes.isNotBlank()) {
+                y += 12f
+                drawSectionBanner("رابعاً: حسابات مستقلة وملاحظات محاسبية", "#5D4037")
+                val notesLayout = makeRtlLayout(statement.notes.trim(), cellPaint, (contentWidth - 16f).toInt())
+                val boxH = notesLayout.height + 16f
+                ensureSpace(boxH)
+                rowFillPaint.color = Color.parseColor("#FFF8E1")
+                canvas.drawRect(margin, y, margin + contentWidth, y + boxH, rowFillPaint)
+                canvas.drawRect(margin, y, margin + contentWidth, y + boxH, borderPaint)
+                canvas.save()
+                canvas.translate(margin + 8f, y + 8f)
+                notesLayout.draw(canvas)
+                canvas.restore()
+                y += boxH
+            }
+
+            // Signature / Approval Footer Block
+            y += 18f
+            ensureSpace(56f)
+            val sigColW = contentWidth / 3f
+            val sigTitles = listOf("اعتماد المدير المالي والإداري", "مراجعة إدارة الحسابات والتدقيق", "معد التقرير (المحاسب المالي)")
+            sigTitles.forEachIndexed { idx, sigTitle ->
+                val sx = margin + idx * sigColW
+                rowFillPaint.color = Color.parseColor("#F3EDF7")
+                canvas.drawRect(sx, y, sx + sigColW, y + 20f, rowFillPaint)
+                canvas.drawRect(sx, y, sx + sigColW, y + 20f, borderPaint)
+                val tl = makeRtlLayout(sigTitle, thPaint, (sigColW - 8f).toInt())
+                canvas.save()
+                canvas.translate(sx + 4f, y + 3f)
+                tl.draw(canvas)
+                canvas.restore()
+
+                rowFillPaint.color = Color.WHITE
+                canvas.drawRect(sx, y + 20f, sx + sigColW, y + 52f, rowFillPaint)
+                canvas.drawRect(sx, y + 20f, sx + sigColW, y + 52f, borderPaint)
+                val signLine = makeRtlLayout("التوقيع / الختم: .....................", cellPaint, (sigColW - 8f).toInt())
+                canvas.save()
+                canvas.translate(sx + 4f, y + 32f)
+                signLine.draw(canvas)
+                canvas.restore()
+            }
+
+            doc.finishPage(page)
+            val baos = ByteArrayOutputStream()
+            doc.writeTo(baos)
+            baos.toByteArray()
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    fun printPdfBytes(
+        context: Context,
+        jobName: String,
+        pdfBytes: ByteArray
+    ): Result<Unit> {
+        return try {
+            val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                ?: return Result.failure(IllegalStateException("خدمة الطباعة غير متاحة على هذا الجهاز"))
+            val adapter = object : PrintDocumentAdapter() {
+                override fun onLayout(
+                    oldAttributes: PrintAttributes?,
+                    newAttributes: PrintAttributes,
+                    cancellationSignal: CancellationSignal?,
+                    callback: LayoutResultCallback,
+                    extras: Bundle?
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onLayoutCancelled()
+                        return
+                    }
+                    val info = PrintDocumentInfo.Builder(jobName.ifBlank { "FinancialReport" } + ".pdf")
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                        .build()
+                    callback.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    pages: Array<out PageRange>?,
+                    destination: ParcelFileDescriptor,
+                    cancellationSignal: CancellationSignal?,
+                    callback: WriteResultCallback
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                        return
+                    }
+                    try {
+                        FileOutputStream(destination.fileDescriptor).use { out ->
+                            out.write(pdfBytes)
+                        }
+                        callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    } catch (e: Exception) {
+                        callback.onWriteFailed(e.localizedMessage ?: "تعذر تجهيز ملف الطباعة")
+                    }
+                }
+            }
+            printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }

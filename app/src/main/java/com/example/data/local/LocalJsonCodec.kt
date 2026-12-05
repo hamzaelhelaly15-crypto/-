@@ -19,6 +19,8 @@ import com.example.data.model.PoEventRecord
 import com.example.data.model.PoEventType
 import com.example.data.model.PoEventStatus
 import com.example.data.model.CostCenter
+import com.example.data.model.SettlementLineItem
+import com.example.data.model.SettlementStatementRecord
 import com.google.firebase.Timestamp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,13 +39,14 @@ object CollectionNames {
     const val CATERING_COSTINGS = "cateringCostings"
     const val EXPORT_COSTINGS = "exportCostings"
     const val PO_EVENTS = "po_events"
+    const val SETTLEMENTS = "settlements"
     const val AUDIT_LOGS = "auditLogs"
     const val SETTINGS = "settings"
 
     val allUserCollections = listOf(
         ACCOUNTS, ASSETS, LIABILITIES, CONTACTS, PROJECTS, TRANSACTIONS,
         INVENTORY_ITEMS, STOCK_MOVEMENTS, RECIPES, PRODUCTION_RUNS,
-        CATERING_COSTINGS, EXPORT_COSTINGS, PO_EVENTS, AUDIT_LOGS, SETTINGS
+        CATERING_COSTINGS, EXPORT_COSTINGS, PO_EVENTS, SETTLEMENTS, AUDIT_LOGS, SETTINGS
     )
 }
 
@@ -728,6 +731,70 @@ object LocalJsonCodec {
         )
     }
 
+    fun encodeSettlement(s: SettlementStatementRecord): String = JSONObject().apply {
+        put("id", s.id)
+        put("userId", s.userId)
+        put("title", s.title)
+        put("partyName", s.partyName)
+        put("scope", s.scope)
+        put("currency", s.currency)
+        put("totalCreditsMinor", s.totalCreditsMinor)
+        put("totalDebitsMinor", s.totalDebitsMinor)
+        put("netBalanceMinor", s.netBalanceMinor)
+        s.linkedContactId?.let { put("linkedContactId", it) }
+        s.linkedLiabilityId?.let { put("linkedLiabilityId", it) }
+        put("notes", s.notes)
+        put("createdAtMillis", s.createdAtMillis)
+        put("updatedAtMillis", s.updatedAtMillis)
+        fun encodeItems(items: List<SettlementLineItem>) = JSONArray().apply {
+            items.forEach { item ->
+                put(JSONObject().apply {
+                    put("id", item.id)
+                    put("categoryOrPeriod", item.categoryOrPeriod)
+                    put("description", item.description)
+                    put("amountMinor", item.amountMinor)
+                    put("notes", item.notes)
+                })
+            }
+        }
+        put("credits", encodeItems(s.credits))
+        put("debits", encodeItems(s.debits))
+    }.toString()
+
+    fun decodeSettlement(json: String): SettlementStatementRecord = JSONObject(json).let { o ->
+        fun decodeItems(arr: JSONArray?): List<SettlementLineItem> {
+            if (arr == null) return emptyList()
+            return List(arr.length()) { idx ->
+                val obj = arr.optJSONObject(idx) ?: JSONObject()
+                SettlementLineItem(
+                    id = obj.optString("id"),
+                    categoryOrPeriod = obj.optString("categoryOrPeriod"),
+                    description = obj.optString("description"),
+                    amountMinor = obj.optLong("amountMinor", 0L),
+                    notes = obj.optString("notes")
+                )
+            }
+        }
+        SettlementStatementRecord(
+            id = o.optString("id"),
+            userId = o.optString("userId"),
+            title = o.optString("title", "كشف حساب وتسوية (لنا وعلينا)"),
+            partyName = o.optString("partyName"),
+            scope = o.optString("scope", "COMPANY"),
+            currency = o.optString("currency", "EGP"),
+            credits = decodeItems(o.optJSONArray("credits")),
+            debits = decodeItems(o.optJSONArray("debits")),
+            totalCreditsMinor = o.optLong("totalCreditsMinor", 0L),
+            totalDebitsMinor = o.optLong("totalDebitsMinor", 0L),
+            netBalanceMinor = o.optLong("netBalanceMinor", 0L),
+            linkedContactId = o.optNullableStr("linkedContactId"),
+            linkedLiabilityId = o.optNullableStr("linkedLiabilityId"),
+            notes = o.optString("notes"),
+            createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis()),
+            updatedAtMillis = o.optLong("updatedAtMillis", System.currentTimeMillis())
+        )
+    }
+
     fun toCreateMap(collection: String, uid: String, json: String): Map<String, Any> = when (collection) {
         CollectionNames.ACCOUNTS -> decodeAccount(json).toCreateMap(uid)
         CollectionNames.ASSETS -> decodeAsset(json).toCreateMap(uid)
@@ -761,6 +828,25 @@ object LocalJsonCodec {
                 "cfoDecision" to (e.cfoDecision ?: ""),
                 "auditTrail" to e.auditTrail,
                 "createdAt" to e.createdAt
+            )
+        }
+        CollectionNames.SETTLEMENTS -> decodeSettlement(json).let { s ->
+            mapOf(
+                "id" to s.id,
+                "userId" to uid,
+                "title" to s.title,
+                "partyName" to s.partyName,
+                "scope" to s.scope,
+                "currency" to s.currency,
+                "totalCreditsMinor" to s.totalCreditsMinor,
+                "totalDebitsMinor" to s.totalDebitsMinor,
+                "netBalanceMinor" to s.netBalanceMinor,
+                "linkedContactId" to (s.linkedContactId ?: ""),
+                "linkedLiabilityId" to (s.linkedLiabilityId ?: ""),
+                "notes" to s.notes,
+                "createdAtMillis" to s.createdAtMillis,
+                "updatedAtMillis" to s.updatedAtMillis,
+                "payloadJson" to json
             )
         }
         CollectionNames.AUDIT_LOGS -> decodeAuditLog(json).toCreateMap(uid)

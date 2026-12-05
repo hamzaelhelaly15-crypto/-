@@ -19,11 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -34,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,14 +64,18 @@ import com.example.data.model.FinancialScope
 import com.example.data.model.ProjectCategory
 import com.example.data.model.ProjectRecord
 import com.example.data.model.ProjectStatus
+import com.example.data.model.SettlementLineItem
+import com.example.data.model.SettlementStatementRecord
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionType
+import com.example.domain.BackupExportService
 import com.example.ui.components.ClearImeOnDispose
 import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.DropdownSelectorField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.SettlementEditorAndPrintDialog
 import com.example.ui.components.neonOutwardPop
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
@@ -84,10 +92,13 @@ fun ContactsScreen(
     bundle: FinanceDashboardBundle,
     viewModel: FinanceViewModel
 ) {
+    val context = LocalContext.current
     val activeReportFilter by viewModel.activeAccountReportFilter.collectAsStateWithLifecycle()
     var showAddDialog by remember { mutableStateOf(false) }
     var statementContact by remember { mutableStateOf<ContactRecord?>(null) }
     var deletingContact by remember { mutableStateOf<ContactRecord?>(null) }
+    var settlementTargetDraft by remember { mutableStateOf<SettlementStatementRecord?>(null) }
+    var showSettlementDialog by remember { mutableStateOf(false) }
 
     val visibleContacts = remember(bundle.contacts, activeReportFilter) {
         val filter = activeReportFilter
@@ -104,27 +115,45 @@ fun ContactsScreen(
         verticalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
-                    Text("${visibleContacts.size} جهة مطابقة", style = MaterialTheme.typography.bodySmall)
-                }
-                Button(
-                    onClick = { showAddDialog = true },
-                    modifier = Modifier
-                        .height(FinanceDimens.PrimaryActionButtonSize)
-                        .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
-                        .testTag("add_contact_btn"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("جهة جديدة")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("العملاء والموردون والجهات", style = MaterialTheme.typography.titleMedium, color = NeonTextPrimary)
+                        Text("${visibleContacts.size} جهة مطابقة", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(
+                        onClick = { showAddDialog = true },
+                        modifier = Modifier
+                            .height(FinanceDimens.PrimaryActionButtonSize)
+                            .neonOutwardPop(RoyalPurple, cornerRadius = 10.dp, elevation = 6.dp)
+                            .testTag("add_contact_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("جهة جديدة")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        settlementTargetDraft = null
+                        showSettlementDialog = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .testTag("contacts_new_settlement_btn"),
+                    border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = BrightGold, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("تسجيل وطباعة كشف تسوية مفصل (لنا وعلينا)", color = BrightGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -214,7 +243,23 @@ fun ContactsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { statementContact = c }) { Text("كشف الحساب التفصيلي") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { statementContact = c }) { Text("كشف الحساب التفصيلي") }
+                                TextButton(onClick = {
+                                    settlementTargetDraft = bundle.settlements.firstOrNull {
+                                        it.linkedContactId == c.id || it.partyName.equals(c.name, ignoreCase = true)
+                                    } ?: SettlementStatementRecord(
+                                        partyName = c.name,
+                                        title = "كشف حساب وتسوية — ${c.name}",
+                                        scope = c.scope,
+                                        currency = c.currency,
+                                        linkedContactId = c.id
+                                    )
+                                    showSettlementDialog = true
+                                }) {
+                                    Text("تسوية وطباعة", color = BrightGold)
+                                }
+                            }
                             IconButton(
                                 onClick = { deletingContact = c },
                                 modifier = Modifier.size(FinanceDimens.SmallIconButtonSize)
@@ -243,10 +288,61 @@ fun ContactsScreen(
         )
     }
 
+    if (showSettlementDialog) {
+        SettlementEditorAndPrintDialog(
+            initialStatement = settlementTargetDraft,
+            existingContacts = bundle.contacts,
+            viewModel = viewModel,
+            onDismiss = {
+                showSettlementDialog = false
+                settlementTargetDraft = null
+            }
+        )
+    }
+
     statementContact?.let { c ->
+        val linkedSettlement = bundle.settlements.firstOrNull {
+            it.linkedContactId == c.id || it.partyName.equals(c.name, ignoreCase = true)
+        }
+        val contactTxs = bundle.transactions.filter { it.contactId == c.id }
         ContactStatementDialog(
             contact = c,
-            transactions = bundle.transactions.filter { it.contactId == c.id },
+            transactions = contactTxs,
+            linkedSettlement = linkedSettlement,
+            onPrintStatement = {
+                val printable = linkedSettlement ?: SettlementStatementRecord(
+                    title = "كشف حساب تفصيلي — ${c.name}",
+                    partyName = c.name,
+                    scope = c.scope,
+                    currency = c.currency,
+                    credits = buildList {
+                        if (c.totalInvoicedMinor > 0L) {
+                            add(SettlementLineItem(id = "inv", categoryOrPeriod = "فواتير ومستحقات", description = "إجمالي الفواتير والمستحقات لنا", amountMinor = c.totalInvoicedMinor))
+                        }
+                        contactTxs.filter {
+                            TransactionType.safeValueOf(it.txType).let { t -> t.isOperationalIncome || t == TransactionType.COLLECTION || t == TransactionType.CUSTOMER_PAYMENT }
+                        }.forEachIndexed { i, tx ->
+                            add(SettlementLineItem(id = tx.id, categoryOrPeriod = MoneyMath.formatDate(tx.txDateMillis), description = tx.description, amountMinor = tx.amountMinor))
+                        }
+                    },
+                    debits = buildList {
+                        if (c.totalPaidMinor > 0L && contactTxs.isEmpty()) {
+                            add(SettlementLineItem(id = "paid", categoryOrPeriod = "مسحوبات ودفعات", description = "إجمالي المدفوعات / المسحوبات", amountMinor = c.totalPaidMinor))
+                        }
+                        contactTxs.filter {
+                            TransactionType.safeValueOf(it.txType).let { t -> t.isOperationalExpense || t == TransactionType.SUPPLIER_PAYMENT }
+                        }.forEach { tx ->
+                            add(SettlementLineItem(id = tx.id, categoryOrPeriod = MoneyMath.formatDate(tx.txDateMillis), description = tx.description, amountMinor = tx.amountMinor))
+                        }
+                    },
+                    totalCreditsMinor = c.totalInvoicedMinor,
+                    totalDebitsMinor = c.totalPaidMinor,
+                    netBalanceMinor = c.remainingBalanceMinor
+                )
+                val bytes = BackupExportService.buildSettlementPdfBytes(printable)
+                BackupExportService.printPdfBytes(context, printable.title, bytes)
+                    .onFailure { viewModel.postMessage(it.localizedMessage ?: "تعذر الطباعة") }
+            },
             onDismiss = { statementContact = null }
         )
     }
@@ -510,6 +606,8 @@ private fun ContactEditorDialog(
 private fun ContactStatementDialog(
     contact: ContactRecord,
     transactions: List<TransactionRecord>,
+    linkedSettlement: SettlementStatementRecord?,
+    onPrintStatement: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ClearImeOnDispose()
@@ -520,15 +618,28 @@ private fun ContactStatementDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("النوع: ${ContactType.safeValueOf(contact.contactType).arabicLabel}")
                 Text("الرصيد الافتتاحي: ${MoneyMath.formatMoney(contact.openingBalanceMinor, contact.currency)}")
-                Text("إجمالي الفواتير: ${MoneyMath.formatMoney(contact.totalInvoicedMinor, contact.currency)}")
-                Text("إجمالي المدفوع/المحصل: ${MoneyMath.formatMoney(contact.totalPaidMinor, contact.currency)}")
+                Text("إجمالي الفواتير والمستحقات: ${MoneyMath.formatMoney(contact.totalInvoicedMinor, contact.currency)}")
+                Text("إجمالي المدفوع/المسحوبات: ${MoneyMath.formatMoney(contact.totalPaidMinor, contact.currency)}")
                 Text(
                     "الرصيد المتبقي: ${MoneyMath.formatMoney(contact.remainingBalanceMinor, contact.currency)}",
                     fontWeight = FontWeight.Bold,
                     color = ElectricBlue
                 )
+                if (linkedSettlement != null) {
+                    HorizontalDivider()
+                    Text(
+                        text = "كشف التسوية المفصل (${linkedSettlement.credits.size} مستحق • ${linkedSettlement.debits.size} مسحوبات)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrightGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "لنا: ${MoneyMath.formatMoney(linkedSettlement.totalCreditsMinor)} • علينا: ${MoneyMath.formatMoney(linkedSettlement.totalDebitsMinor)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 HorizontalDivider()
-                if (transactions.isEmpty()) {
+                if (transactions.isEmpty() && linkedSettlement == null) {
                     Text("لا توجد حركات مسجلة لهذه الجهة.", style = MaterialTheme.typography.bodySmall)
                 } else {
                     transactions.forEach { tx ->
@@ -549,7 +660,18 @@ private fun ContactStatementDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+        confirmButton = {
+            Button(
+                onClick = onPrintStatement,
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                modifier = Modifier.testTag("contact_statement_print_btn")
+            ) {
+                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("طباعة الكشف")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
     )
 }
 

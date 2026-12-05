@@ -43,6 +43,7 @@ import com.example.data.model.PoEventRecord
 import com.example.data.model.PoEventType
 import com.example.data.model.PoEventStatus
 import com.example.data.model.CostCenter
+import com.example.data.model.SettlementStatementRecord
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import kotlinx.coroutines.withTimeout
@@ -105,6 +106,7 @@ data class FinanceDashboardBundle(
     val cateringCostings: List<CateringCosting> = emptyList(),
     val exportCostings: List<ExportCosting> = emptyList(),
     val poEvents: List<PoEventRecord> = emptyList(),
+    val settlements: List<SettlementStatementRecord> = emptyList(),
     val auditLogs: List<AuditLog> = emptyList(),
     val settings: UserSettings = UserSettings(),
     val isCompletelyEmpty: Boolean = true,
@@ -132,6 +134,7 @@ private fun buildPrecomputedBundle(
     cateringCostings: List<CateringCosting>,
     exportCostings: List<ExportCosting>,
     poEvents: List<PoEventRecord>,
+    settlements: List<SettlementStatementRecord>,
     auditLogs: List<AuditLog>,
     settings: UserSettings
 ): FinanceDashboardBundle {
@@ -159,7 +162,7 @@ private fun buildPrecomputedBundle(
         settings = settings
     )
     val isCompletelyEmpty = accounts.isEmpty() && assets.isEmpty() && liabilities.isEmpty() &&
-        transactions.isEmpty() && contacts.isEmpty() && projects.isEmpty()
+        transactions.isEmpty() && contacts.isEmpty() && projects.isEmpty() && settlements.isEmpty()
 
     return FinanceDashboardBundle(
         accounts = accounts,
@@ -175,6 +178,7 @@ private fun buildPrecomputedBundle(
         cateringCostings = cateringCostings,
         exportCostings = exportCostings,
         poEvents = poEvents,
+        settlements = settlements,
         auditLogs = auditLogs,
         settings = settings,
         isCompletelyEmpty = isCompletelyEmpty,
@@ -238,10 +242,10 @@ class FinanceViewModel(
     init {
         viewModelScope.launch {
             syncStatus
-                .map { it.isOnline }
+                .map { it.isOnline && it.isCloudLinked }
                 .distinctUntilChanged()
-                .collect { online ->
-                    if (online) {
+                .collect { canSync ->
+                    if (canSync) {
                         repository.syncNow(currentUserId)
                     }
                 }
@@ -249,6 +253,10 @@ class FinanceViewModel(
     }
 
     fun triggerManualSync() {
+        if (!syncStatus.value.isCloudLinked) {
+            _feedbackMessage.value = "بياناتك محفوظة ومشفرة محلياً على هذا الجهاز بأمان. للربط السحابي، سجّل الدخول بحساب Google من الإعدادات."
+            return
+        }
         viewModelScope.launch {
             repository.syncNow(currentUserId)
                 .onSuccess { count ->
@@ -305,8 +313,9 @@ class FinanceViewModel(
     val state: StateFlow<DataLoadState<FinanceDashboardBundle>> = combine(
         coreFlow,
         opsFlow,
-        metaFlow
-    ) { core, ops, meta ->
+        metaFlow,
+        repository.observeSettlements(currentUserId).unwrapFirestoreError()
+    ) { core, ops, meta, settlements ->
         val bundle = buildPrecomputedBundle(
             accounts = core.a.sortedBy { it.name },
             assets = core.b.sortedByDescending { it.valuationDateMillis },
@@ -321,6 +330,7 @@ class FinanceViewModel(
             cateringCostings = meta.a.sortedBy { it.contractTitle },
             exportCostings = meta.b.sortedBy { it.shipmentName },
             poEvents = meta.c.sortedByDescending { it.createdAt },
+            settlements = settlements.sortedByDescending { it.updatedAtMillis },
             auditLogs = meta.d.sortedByDescending { it.createdAt?.seconds ?: 0L },
             settings = meta.e
         )
@@ -410,7 +420,22 @@ class FinanceViewModel(
 
     fun recordTransaction(tx: TransactionRecord, existing: List<TransactionRecord>) =
         launchMutation("تم تسجيل المعاملة المالية وتحديث الأرصدة") {
-            repository.recordTransaction(tx, existing)
+            val resolvedTx = if (tx.accountId.isBlank()) {
+                val targetScope = if (tx.scope == com.example.data.model.TxScope.PERSONAL.name) {
+                    FinancialScope.PERSONAL
+                } else {
+                    FinancialScope.COMPANY
+                }
+                val defaultAcc = repository.ensureDefaultAccount(targetScope)
+                tx.copy(
+                    accountId = defaultAcc.id,
+                    accountName = defaultAcc.name,
+                    currency = tx.currency.ifBlank { defaultAcc.currency }
+                )
+            } else {
+                tx
+            }
+            repository.recordTransaction(resolvedTx, existing)
         }
 
     fun deleteTransaction(tx: TransactionRecord) =
@@ -654,10 +679,58 @@ class FinanceViewModel(
         }
     }
 
+    fun saveSettlementStatement(
+        statement: SettlementStatementRecord,
+        syncNetDebtToLiabilities: Boolean = true,
+        onSaved: (SettlementStatementRecord) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.saveSettlementStatement(statement, syncNetDebtToLiabilities)
+                .onSuccess { saved ->
+                    _feedbackMessage.value = "تم تسجيل كشف التسوية (${saved.partyName}) في الحسابات بنجاح"
+                    onSaved(saved)
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "تعذر حفظ كشف التسوية"
+                }
+        }
+    }
+
+    fun deleteSettlementStatement(statement: SettlementStatementRecord) =
+        launchMutation("تم حذف كشف التسوية") { repository.deleteSettlementStatement(statement) }
+
+    fun exportSettlementPdfToUri(context: Context, uri: Uri, statement: SettlementStatementRecord) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                BackupExportService.writeSettlementPdfToUri(context, uri, statement)
+            }
+            res.onSuccess {
+                repository.logAudit(AuditAction.EXPORT, "SettlementPDF", statement.id, "تصدير كشف تسوية PDF: ${statement.partyName}")
+                _feedbackMessage.value = "تم حفظ كشف التسوية بصيغة PDF بنجاح"
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "تعذر حفظ كشف التسوية PDF"
+            }
+        }
+    }
+
     // --- Smart Financial Assistant Command Execution Layer ---
     fun executeAssistantPrompt(prompt: String, speakReply: Boolean = false) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty() || _isAiBusy.value) return
+
+        // If the user pasted a multi-line or sectioned financial statement (e.g., كشف العمولات والمسحوبات), analyze it immediately as a report
+        val looksLikePastedStatement = (trimmed.lines().count { it.isNotBlank() } >= 3 && trimmed.length >= 60 &&
+            (trimmed.contains("ج.م") || trimmed.contains("جنيه") || trimmed.contains("أولاً:") || trimmed.contains("ثانياً:"))) ||
+            (trimmed.contains("أولاً:") && trimmed.contains("ثانياً:")) ||
+            (trimmed.contains("كشف") && (trimmed.contains("إجمالي") || trimmed.contains("اجمالي")) && trimmed.length >= 120)
+        if (looksLikePastedStatement && _pendingAssistantAction.value == null) {
+            attachDroppedText(
+                label = "كشف_حساب_ملصق.txt",
+                text = trimmed,
+                autoAnalyze = true
+            )
+            return
+        }
 
         val historyBefore = _aiMessages.value.map {
             AiConversationTurn(fromUser = it.fromUser, text = it.text)
@@ -927,9 +1000,11 @@ class FinanceViewModel(
                             )
                         }
                     } else {
-                        throw IllegalStateException(
-                            "تحليل الصور وملفات PDF يتطلب اتصالاً بالإنترنت؛ الملفات النصية وجداول CSV/Excel/Word تعمل دون إنترنت."
+                        appendAssistantReply(
+                            text = "تم استلام الملف (${file.displayName}) بنجاح، لكنه بصيغة غير نصية أو مصوّرة لا تحتوي على نص مقروء محلياً دون إنترنت. يمكنك نسخ/كتابة سطور التقرير هنا للتحليل الفوري، أو تفعيل الإنترنت ليقرأه المساعد بالذكاء الاصطناعي.",
+                            speakReply = speakReply
                         )
+                        return@launch
                     }
                 }
 
@@ -1027,7 +1102,7 @@ class FinanceViewModel(
 
     fun importFilteredReportEntriesToAccount(
         entries: List<ReportExtractedEntry>,
-        account: FinancialAccount
+        account: FinancialAccount?
     ) {
         val importable = entries.filter { it.amountMinor > 0L }
         if (importable.isEmpty()) {
@@ -1036,6 +1111,7 @@ class FinanceViewModel(
         }
         val reportName = _activeReportAnalysis.value?.sourceFileName ?: "تقرير مرفق"
         viewModelScope.launch {
+            val targetAccount = account ?: repository.ensureDefaultAccount(FinancialScope.COMPANY)
             var successCount = 0
             var failCount = 0
             var currentTransactions = runCatching { repository.loadLiveSnapshot().transactions }.getOrDefault(emptyList())
@@ -1060,14 +1136,14 @@ class FinanceViewModel(
                 val tx = TransactionRecord(
                     txNumber = "RPT-${baseTime % 100_000}-${idx + 1}-${entry.id.take(4).uppercase()}",
                     txDateMillis = baseTime + idx,
-                    scope = account.scope,
+                    scope = targetAccount.scope,
                     txType = safeType.name,
                     category = "ترحيل تقرير (${entry.ownerRelation.shortLabel})",
-                    accountId = account.id,
-                    accountName = account.name,
+                    accountId = targetAccount.id,
+                    accountName = targetAccount.name,
                     contactName = partyName,
                     amountMinor = entry.amountMinor,
-                    currency = account.currency,
+                    currency = targetAccount.currency,
                     exchangeRateScaled = MoneyMath.QTY_SCALE,
                     egpEquivalentMinor = entry.amountMinor,
                     description = entry.description.ifBlank { "${entry.fromParty} -> ${entry.toParty}" },
@@ -1085,14 +1161,14 @@ class FinanceViewModel(
 
             if (successCount > 0) {
                 val msg = if (failCount == 0) {
-                    "تم ترحيل $successCount بند إلى (${account.name}) وتحديث الأرصدة."
+                    "تم ترحيل $successCount بند إلى (${targetAccount.name}) وتحديث الأرصدة."
                 } else {
-                    "تم ترحيل $successCount بند إلى (${account.name}) وتعذر ترحيل $failCount بند."
+                    "تم ترحيل $successCount بند إلى (${targetAccount.name}) وتعذر ترحيل $failCount بند."
                 }
                 _feedbackMessage.value = msg
                 appendAssistantReply(msg, speakReply = false)
             } else {
-                _aiError.value = "تعذر ترحيل البنود المحددة إلى (${account.name})."
+                _aiError.value = "تعذر ترحيل البنود المحددة إلى (${targetAccount.name})."
             }
         }
     }

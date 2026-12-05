@@ -42,7 +42,7 @@ class EncryptedSessionStore(context: Context) {
             put("lastVerifiedAtMillis", session.lastVerifiedAtMillis)
         }.toString()
         val encrypted = CryptoBox.encrypt(json)
-        prefs.edit().putString(KEY_SESSION, encrypted).apply()
+        prefs.edit().putString(KEY_SESSION, encrypted).commit()
     }
 
     fun loadSession(): OwnerSession? {
@@ -72,7 +72,7 @@ class EncryptedSessionStore(context: Context) {
     }
 
     fun clearSession() {
-        prefs.edit().remove(KEY_SESSION).apply()
+        prefs.edit().remove(KEY_SESSION).commit()
     }
 
     companion object {

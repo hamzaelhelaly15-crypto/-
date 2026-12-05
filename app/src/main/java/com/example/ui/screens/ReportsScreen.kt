@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,14 +19,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,18 +55,24 @@ import com.example.data.model.FinancialScope
 import com.example.data.model.IncotermModel
 import com.example.data.model.LiabilityCategory
 import com.example.data.model.LiabilityStatus
+import com.example.data.model.SettlementStatementRecord
 import com.example.data.model.TransactionStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.TxScope
+import com.example.domain.BackupExportService
 import com.example.domain.FinancialEngine
+import com.example.ui.components.ConfirmSensitiveActionDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyFinanceState
 import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.SettlementEditorAndPrintDialog
+import com.example.ui.components.SettlementStatementSummaryCard
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.FinanceDimens
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.NeonTextPrimary
+import com.example.ui.theme.NeonTextSecondary
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.RoyalPurple
 import com.example.ui.viewmodel.FinanceDashboardBundle
@@ -116,6 +124,10 @@ fun ReportsScreen(
     var selectedReport by remember { mutableStateOf(FinancialReportType.INCOME_STATEMENT) }
     var periodFilter by remember { mutableStateOf(ReportPeriodFilter.ALL) }
     var scopeFilter by remember { mutableStateOf(ReportScopeFilter.COMBINED) }
+    var showSettlementDialog by remember { mutableStateOf(false) }
+    var editingSettlement by remember { mutableStateOf<SettlementStatementRecord?>(null) }
+    var deletingSettlement by remember { mutableStateOf<SettlementStatementRecord?>(null) }
+    var pendingPdfSettlement by remember { mutableStateOf<SettlementStatementRecord?>(null) }
 
     val now = remember { System.currentTimeMillis() }
     var customStartMillis by remember { mutableLongStateOf(now - 30L * 86_400_000L) }
@@ -388,6 +400,16 @@ fun ReportsScreen(
         }
     }
 
+    fun buildCurrentReportTextLines(): List<String> = buildList {
+        add("الفترة: ${periodFilter.arabicLabel} | النطاق: ${scopeFilter.arabicLabel}")
+        add("--------------------------------------------------")
+        reportLines.forEach { item ->
+            add("${item.label}: ${item.value}")
+        }
+        add("--------------------------------------------------")
+        add("عدد القيود في الفترة: ${filteredTx.size}")
+    }
+
     val csvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
@@ -400,16 +422,17 @@ fun ReportsScreen(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         if (uri != null) {
-            val lines = buildList {
-                add("الفترة: ${periodFilter.arabicLabel} | النطاق: ${scopeFilter.arabicLabel}")
-                add("--------------------------------------------------")
-                reportLines.forEach { item ->
-                    add("${item.label}: ${item.value}")
-                }
-                add("--------------------------------------------------")
-                add("عدد القيود في الفترة: ${filteredTx.size}")
-            }
-            viewModel.exportPdfReportToUri(context, uri, selectedReport.arabicLabel, lines)
+            viewModel.exportPdfReportToUri(context, uri, selectedReport.arabicLabel, buildCurrentReportTextLines())
+        }
+    }
+
+    val settlementPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val target = pendingPdfSettlement
+        pendingPdfSettlement = null
+        if (uri != null && target != null) {
+            viewModel.exportSettlementPdfToUri(context, uri, target)
         }
     }
 
@@ -424,24 +447,44 @@ fun ReportsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "التقارير المالية والتحليلية",
+                    text = "التقارير المالية وكشوف التسوية",
                     style = MaterialTheme.typography.titleMedium,
                     color = NeonTextPrimary
                 )
                 Text(
-                    text = "تقارير مطابقة للقيود المسجلة مع تصدير Excel (CSV) وPDF باللغة العربية",
+                    text = "تقارير مطابقة للقيود وكشوف (لنا وعلينا) جاهزة للطباعة المباشرة وPDF وExcel",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Export action row
+        // Export & Direct Print action row
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FinanceDimens.CardGap)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Button(
+                    onClick = {
+                        val bytes = BackupExportService.buildFinancialReportPdfBytes(
+                            reportTitle = selectedReport.arabicLabel,
+                            lines = buildCurrentReportTextLines()
+                        )
+                        BackupExportService.printPdfBytes(context, selectedReport.arabicLabel, bytes)
+                            .onFailure { viewModel.postMessage(it.localizedMessage ?: "تعذر بدء الطباعة") }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(FinanceDimens.PrimaryActionButtonSize)
+                        .testTag("print_report_btn"),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = androidx.compose.ui.graphics.Color(0xFF140E00)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("طباعة", maxLines = 1, fontWeight = FontWeight.Bold)
+                }
                 Button(
                     onClick = {
                         val safeName = "NationalLogistics_${selectedReport.name}_${System.currentTimeMillis()}.pdf"
@@ -456,7 +499,7 @@ fun ReportsScreen(
                 ) {
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("تصدير PDF", maxLines = 1)
+                    Text("PDF", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
@@ -471,7 +514,7 @@ fun ReportsScreen(
                 ) {
                     Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(FinanceDimens.PrimaryActionIconSize))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("تصدير Excel CSV", maxLines = 1)
+                    Text("Excel CSV", maxLines = 1)
                 }
             }
         }
@@ -623,5 +666,109 @@ fun ReportsScreen(
                 }
             }
         }
+
+        // Itemized Settlements & Detailed Printing Section ("لنا وعلينا")
+        item {
+            NeonGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                accentColor = BrightGold,
+                cornerRadius = FinanceDimens.CardCornerRadius
+            ) {
+                Column(
+                    modifier = Modifier.padding(FinanceDimens.CardInnerPadding),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ReceiptLong,
+                                contentDescription = null,
+                                tint = BrightGold,
+                                modifier = Modifier.size(FinanceDimens.CardIconSize)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = "كشوف التسوية والعمولات (لنا وعلينا)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NeonTextPrimary
+                                )
+                                Text(
+                                    text = "${bundle.settlements.size} كشف محفوظ جاهز للطباعة المفصلة وPDF",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NeonTextSecondary
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                editingSettlement = null
+                                showSettlementDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = androidx.compose.ui.graphics.Color(0xFF140E00)),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("open_new_settlement_btn")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("تسوية / لصق", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (bundle.settlements.isNotEmpty()) {
+            items(bundle.settlements, key = { it.id }) { st ->
+                SettlementStatementSummaryCard(
+                    statement = st,
+                    onEdit = {
+                        editingSettlement = st
+                        showSettlementDialog = true
+                    },
+                    onPrint = {
+                        val bytes = BackupExportService.buildSettlementPdfBytes(st)
+                        BackupExportService.printPdfBytes(context, st.title, bytes)
+                            .onFailure { viewModel.postMessage(it.localizedMessage ?: "تعذر بدء الطباعة") }
+                    },
+                    onExportPdf = {
+                        pendingPdfSettlement = st
+                        settlementPdfLauncher.launch("Settlement_${st.partyName.replace(" ", "_")}_${System.currentTimeMillis()}.pdf")
+                    },
+                    onDelete = { deletingSettlement = st }
+                )
+            }
+        }
+    }
+
+    if (showSettlementDialog) {
+        SettlementEditorAndPrintDialog(
+            initialStatement = editingSettlement,
+            existingContacts = bundle.contacts,
+            viewModel = viewModel,
+            onDismiss = {
+                showSettlementDialog = false
+                editingSettlement = null
+            }
+        )
+    }
+
+    deletingSettlement?.let { target ->
+        ConfirmSensitiveActionDialog(
+            title = "تأكيد حذف كشف التسوية",
+            message = "هل تريد حذف كشف التسوية (${target.partyName}) وعكس أثره من رصيد الجهة؟",
+            onConfirm = {
+                viewModel.deleteSettlementStatement(target)
+                deletingSettlement = null
+            },
+            onDismiss = { deletingSettlement = null }
+        )
     }
 }
+

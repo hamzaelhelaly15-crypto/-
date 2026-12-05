@@ -102,7 +102,7 @@ fun AuthScreen(
     }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    var email by remember { mutableStateOf("elhelaly016@gmail.com") }
+    var email by remember { mutableStateOf("elhelaly16016@gmail.com") }
     var password by remember { mutableStateOf("Admin123456") }
     var showPassword by remember { mutableStateOf(false) }
 
@@ -235,6 +235,51 @@ fun AuthScreen(
                             }
                         }
 
+                        // Dual-owner quick selection chips
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val isElhelalySelected = email.trim().equals("elhelaly16016@gmail.com", ignoreCase = true)
+                            val isHamzaSelected = email.trim().equals("hamzaelhelaly15@gmail.com", ignoreCase = true)
+                            OutlinedButton(
+                                onClick = { email = "elhelaly16016@gmail.com" },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("owner_chip_elhelaly"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    width = if (isElhelalySelected) 1.5.dp else 1.dp,
+                                    color = if (isElhelalySelected) ElectricBlue else NeonOutline
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isElhelalySelected) ElectricBlue.copy(alpha = 0.16f) else Color.Transparent,
+                                    contentColor = if (isElhelalySelected) ElectricBlue else NeonTextSecondary
+                                )
+                            ) {
+                                Text("الهلالي (16016)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { email = "hamzaelhelaly15@gmail.com" },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("owner_chip_hamza"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    width = if (isHamzaSelected) 1.5.dp else 1.dp,
+                                    color = if (isHamzaSelected) RoyalPurple else NeonOutline
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isHamzaSelected) RoyalPurple.copy(alpha = 0.18f) else Color.Transparent,
+                                    contentColor = if (isHamzaSelected) NeonTextPrimary else NeonTextSecondary
+                                )
+                            ) {
+                                Text("حمزة (15)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
                         // 1-Click Instant Owner Login (Guaranteed, zero friction)
                         Button(
                             onClick = {
@@ -243,7 +288,7 @@ fun AuthScreen(
                                 infoMessage = null
                                 isLoading = true
                                 scope.launch {
-                                    val res = ownerAuthManager.loginAsInstantOwner(email.ifBlank { "hamzaelhelaly15@gmail.com" })
+                                    val res = ownerAuthManager.loginAsInstantOwner(email.ifBlank { "elhelaly16016@gmail.com" })
                                     isLoading = false
                                     handleOutcome(res)
                                 }

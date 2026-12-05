@@ -240,6 +240,12 @@ fun SyncStatusBadge(
     modifier: Modifier = Modifier
 ) {
     val (bgColor, fgColor, icon, label) = when (syncStatus.visualState) {
+        SyncVisualState.LOCAL_ONLY -> Quad(
+            ElectricBlueContainer.copy(alpha = 0.85f),
+            ElectricBlue,
+            Icons.Default.CloudDone,
+            "محلي آمن"
+        )
         SyncVisualState.SYNCED -> Quad(
             ProfitGreenContainer.copy(alpha = 0.85f),
             ProfitGreen,

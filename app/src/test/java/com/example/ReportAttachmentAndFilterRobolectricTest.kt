@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.pdf.PdfDocument
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AccountReportFilter
@@ -48,11 +51,50 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+@Implements(PdfDocument::class)
+class TestShadowPdfDocument {
+    @Implementation
+    fun __constructor__() = Unit
+
+    @Implementation
+    fun startPage(pageInfo: PdfDocument.PageInfo): PdfDocument.Page {
+        val bmp = Bitmap.createBitmap(
+            pageInfo.pageWidth.coerceAtLeast(1),
+            pageInfo.pageHeight.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(bmp)
+        val ctor = PdfDocument.Page::class.java.getDeclaredConstructor(
+            Canvas::class.java,
+            PdfDocument.PageInfo::class.java
+        )
+        ctor.isAccessible = true
+        return ctor.newInstance(canvas, pageInfo)
+    }
+
+    @Implementation
+    fun finishPage(page: PdfDocument.Page) = Unit
+
+    @Implementation
+    fun writeTo(out: OutputStream) {
+        val stub = "%PDF-1.4\n% National Logistics Robolectric Test Output\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n"
+            .repeat(3)
+            .toByteArray(Charsets.US_ASCII)
+        out.write(stub)
+    }
+
+    @Implementation
+    fun close() = Unit
+}
 
 private class ReportTestNetworkProvider(initialOnline: Boolean) : NetworkStatusProvider {
     val state = MutableStateFlow(initialOnline)
@@ -81,7 +123,7 @@ private class ReportTestCloudTransport : CloudTransport {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [TestShadowPdfDocument::class])
 class ReportAttachmentAndFilterRobolectricTest {
 
     private lateinit var context: Context
@@ -383,5 +425,199 @@ class ReportAttachmentAndFilterRobolectricTest {
 
         vm.clearAccountReportFilter()
         assertNull(vm.activeAccountReportFilter.value)
+    }
+
+    @Test
+    fun `pdf text stream extraction and spoken arabic amounts work offline`() {
+        val pdfBytes = "%PDF-1.4\n1 0 obj\n<< /Length 42 >>\nstream\nBT (Salim 3500 EGP) Tj ET\nendstream\nendobj".toByteArray(Charsets.ISO_8859_1)
+        val pdfFile = ReportFileReader.buildFromBytes(
+            uriString = "file://statement.pdf",
+            displayName = "statement.pdf",
+            mimeType = "application/pdf",
+            bytes = pdfBytes
+        )
+        assertNotNull(pdfFile.inlineBytes)
+        assertEquals("application/pdf", pdfFile.inlineMimeType)
+        assertTrue(pdfFile.extractedText.orEmpty().contains("Salim 3500 EGP"))
+
+        val spokenReport = ReportAnalyzerEngine.parseTextReportOffline(
+            fileName = "تقرير_شفوي.txt",
+            mimeType = "text/plain",
+            rawText = "ليا عند سالم خمس آلاف جنيه\nعليا لمحمد خمسمية جنيه"
+        )
+        assertEquals(2, spokenReport.entries.size)
+        assertEquals(500_000L, spokenReport.totalForMeMinor)
+        assertEquals(50_000L, spokenReport.totalOnMeMinor)
+    }
+
+    @Test
+    fun `structured commission and deductions statement parses accurately in glued and multi-line formats and builds RTL PDF`() {
+        val gluedStatement = """
+            أولاً: كشف العمولات المستحقة (المُحدّث)مالفترة الزمنيةقيمة العمولة (ج.م)البيان والملاحظات1يوليو 2026 (من 15/7 إلى 31/7)7,000 ج.منصف عمولة شهر 7 (على أساس 14,000 ج.م شهرياً)2أغسطس 2026 (شهر 8)14,000 ج.معمولة شهر أغسطس المعتمدة3سبتمبر 2026 (شهر 9)14,000 ج.معمولة شهر سبتمبر المعتمدة4أكتوبر 2026 (شهر 10)10,000 ج.معمولة شهر أكتوبر المعدلة5نوفمبر 2026 (شهر 11)10,000 ج.معمولة شهر نوفمبر المعتمدة—إجمالي العمولات المستحقة55,000 ج.مإجمالي العمولات قبل خصم المسحوباتثانياً: كشف المسحوبات والسلف والمصروفاتمالتصنيفالبيان وتفاصيل الحركةالقيمة (ج.م)1مسحوبات سابقةعمولة المستشفى قبل التخفيض   10,000 ج.م2مسحوبات سابقةتحت حساب العمولة للمستشفى قبل التخفيض   7,500 ج.م3مسحوبات سابقةتحت حساب المستشفى قبل التخفيض   2,500 ج.م4مسحوبات سابقةمن عمولة المستشفى (دفعة من شهر 10)   2,500 ج.م5مسحوبات سابقةمن عمولة المستشفى (دفعة من شهر 10)   500 ج.م6مصروفات تشغيليةحساب وجبات الرحلة   2,800 ج.م7مصروفات تشغيليةحساب وجبات تيست العبور   3,000 ج.م8مصروفات تشغيليةوجبات عدد 19 يوم (19 × 350 ج.م)   6,650 ج.م9سلف وعهدعهدة شهر أغسطس (من أصل 20,000 ج.م المتبقي منها)   4,000 ج.م10مصروفات تشغيليةإكراميات وانتقالات ومصروفات نثرية   3,500 ج.م—إجمالي المسحوبات والمصروفات42,950 ج.مثالثاً: الخلاصة والفرق والحساب النهائي12,050 ج.م
+        """.trimIndent()
+
+        val settlement = ReportAnalyzerEngine.parseSettlementFromText(
+            rawText = gluedStatement,
+            partyName = "شركة المستشفى",
+            title = "كشف العمولات المستحقة والمسحوبات"
+        )
+
+        assertEquals(5, settlement.credits.size)
+        assertEquals(10, settlement.debits.size)
+        assertEquals(5_500_000L, settlement.totalCreditsMinor) // 55,000 EGP
+        assertEquals(4_295_000L, settlement.totalDebitsMinor) // 42,950 EGP
+        assertEquals(1_205_000L, settlement.netBalanceMinor)  // +12,050 EGP
+
+        val pdfBytes = com.example.domain.BackupExportService.buildSettlementPdfBytes(settlement)
+        assertTrue(pdfBytes.size > 100)
+        val pdfHeader = String(pdfBytes.copyOfRange(0, 5), Charsets.US_ASCII)
+        assertEquals("%PDF-", pdfHeader)
+    }
+
+    @Test
+    fun `six section official administrative settlement report parses exact totals excludes independent german canteen account and detects party`() {
+        val officialReport = """
+            المشغل: الشركة الوطنية اللوجستية | شركة الرواد للتطوير العقاري - مشروع العين
+            كود النموذج: FRM-ADM-01 | NAT-LOG-2026 / RAW-AIN-01
+            تقرير مالي رسمي (مُعدّل ومُحدّث)
+            تاريخ التقرير الأصلي: 2026-10-23 | تاريخ التحديث: 2026-12-05
+            رقم التقرير: REP-2026-SETT-01 (النسخة النهائية المعدلة)
+            موضوع التقرير: تسوية العمولات وخصم المسحوبات والسلف والمصروفات
+            طرف التسوية / المعني: م. شريف & قسم التسويق
+            الفترة المغطاة: من 15/07/2026 حتى 30/11/2026
+            أولاً: الملخص التنفيذي لنتائج التسوية المالية
+            1. إجمالي العمولات المستحقة: حصر واعتماد إجمالي العمولات بمبلغ 55,000 ج.م.
+            2. إجمالي المسحوبات والسلف والمصروفات: حصر كافة المسحوبات بإجمالي 42,950 ج.م.
+            3. صافي الرصيد النهائي المستحق: 12,050 ج.م لصالحنا.
+            4. تسوية حساب الكانتين الألمانية: فصل مبلغ 5,000 ج.م في حساب مستقل.
+            ثانياً: كشف العمولات المستحقة (المُحدّث)
+            1 | يوليو 2026 (من 15/7 إلى 31/7) | 7,000 ج.م | نصف عمولة شهر 7 (على أساس 14,000 ج.م شهرياً)
+            2 | أغسطس 2026 (شهر 8) | 14,000 ج.م | عمولة شهر أغسطس المعتمدة بالكامل
+            3 | سبتمبر 2026 (شهر 9) | 14,000 ج.م | عمولة شهر سبتمبر المعتمدة بالكامل
+            4 | أكتوبر 2026 (شهر 10) | 10,000 ج.م | عمولة شهر أكتوبر المعدلة
+            5 | نوفمبر 2026 (شهر 11) | 10,000 ج.م | عمولة شهر نوفمبر المعتمدة بالكامل
+            — | إجمالي العمولات المستحقة | 55,000 ج.م | إجمالي العمولات قبل خصم المسحوبات
+            ثالثاً: كشف المسحوبات والسلف والمصروفات المخصومة
+            1 | مسحوبات سابقة | عمولة المستشفى قبل التخفيض | 10,000 ج.م | مخصوم من أصل العمولات
+            2 | مسحوبات سابقة | تحت حساب العمولة للمستشفى قبل التخفيض | 7,500 ج.م | مخصوم من أصل العمولات
+            3 | مسحوبات سابقة | تحت حساب المستشفى قبل التخفيض | 2,500 ج.م | مخصوم من أصل العمولات
+            4 | مسحوبات سابقة | من عمولة المستشفى (دفعة من شهر 10) | 2,500 ج.م | مخصوم من أصل العمولات
+            5 | مسحوبات سابقة | من عمولة المستشفى (دفعة من شهر 10) | 500 ج.م | مخصوم من أصل العمولات
+            6 | مصروفات تشغيلية | حساب وجبات الرحلة | 2,800 ج.م | إعاشة وضيافة الرحلة
+            7 | مصروفات تشغيلية | حساب وجبات تيست العبور | 3,000 ج.م | إعاشة اختبارات وتشغيل العبور
+            8 | مصروفات تشغيلية | حساب 19 وجبة (19 × 350 ج.م) | 6,650 ج.م | مصروفات وجبات مضافة
+            9 | سلف وعهد | سلفة من أصل عهدة 20,000 ج.م (مشتريات وقت تواجد الشيفات) | 4,000 ج.م | سلفة مشتريات من العهدة
+            10 | سلف وعهد | سلفة من الكانتين الألمانية | 3,500 ج.م | سلفة نقدية مخصومة
+            — | إجمالي المسحوبات والسلف والمصروفات المخصومة | 42,950 ج.م | مطابق ومفحوص
+            رابعاً: الخلاصة والفرق والحساب النهائي للتسوية
+            إجمالي العمولات المستحقة | 55,000 ج.م | مجموع عمولات الفترات
+            يُخصم: إجمالي المسحوبات والسلف | 42,950 ج.م | مجموع كافة المسحوبات
+            الفرق / صافي الحساب المستحق لنا | 12,050 ج.م | رصيد دائن متبقٍ لصالحنا
+            خامساً: بيان حساب عمولة الكانتين الألمانية (حساب مستقل)
+            البيان | القيمة (ج.م) | التوجيه المحاسبي والإيضاح
+            دفعة مدفوعة من تحت حساب عمولة الألمانية | 5,000 ج.م | تم استبعاد هذا المبلغ من كشف المسحوبات أعلاه وإدراجه ضمن حساب عمولة الكانتين الألمانية المستقل
+            سادساً: التوصيات المحاسبية واعتماد الإدارة
+            1. اعتماد كشف العمولات المستحقة بمبلغ 55,000 ج.م وكشف المسحوبات بمبلغ 42,950 ج.م.
+            2. صرف وتسوية الرصيد الصافي المستحق لصالحنا وقدره 12,050 ج.م.
+            3. قيد مبلغ 5,000 ج.م في حساب عمولة الكانتين الألمانية المستقل.
+            معد التقرير (المحاسب المالي) | مراجعة إدارة الحسابات والتدقيق | اعتماد المدير المالي والإداري
+        """.trimIndent()
+
+        val settlement = ReportAnalyzerEngine.parseSettlementFromText(rawText = officialReport)
+
+        assertEquals("م. شريف & قسم التسويق", settlement.partyName)
+        assertEquals(5, settlement.credits.size)
+        assertEquals(10, settlement.debits.size)
+        assertEquals(5_500_000L, settlement.totalCreditsMinor) // 55,000 EGP
+        assertEquals(4_295_000L, settlement.totalDebitsMinor)  // 42,950 EGP (5,000 excluded!)
+        assertEquals(1_205_000L, settlement.netBalanceMinor)   // +12,050 EGP
+        assertTrue(settlement.notes.contains("5,000") || settlement.notes.contains("5000"))
+
+        val pdfBytes = com.example.domain.BackupExportService.buildSettlementPdfBytes(settlement)
+        assertTrue(pdfBytes.size > 100)
+        assertEquals("%PDF-", String(pdfBytes.copyOfRange(0, 5), Charsets.US_ASCII))
+    }
+
+    @Test
+    fun `saving and deleting settlement updates contact receivable or liability without altering cashbox balance`() = runBlocking {
+        val cashbox = FinancialAccount(
+            id = "acc_cash_unchanged",
+            scope = FinancialScope.COMPANY.name,
+            accountType = AccountType.CASHBOX.name,
+            name = "الخزينة الرئيسية",
+            currency = "EGP",
+            openingBalanceMinor = 500_000L,
+            currentBalanceMinor = 500_000L
+        )
+        repo.saveAccount(cashbox).getOrThrow()
+
+        val positiveSettlement = com.example.data.model.SettlementStatementRecord(
+            title = "تسوية عمولات 2026",
+            partyName = "شركة التوريدات",
+            scope = FinancialScope.COMPANY.name,
+            credits = listOf(
+                com.example.data.model.SettlementLineItem(
+                    id = "c1",
+                    categoryOrPeriod = "يوليو - نوفمبر",
+                    description = "إجمالي العمولات المعتمدة",
+                    amountMinor = 5_500_000L
+                )
+            ),
+            debits = listOf(
+                com.example.data.model.SettlementLineItem(
+                    id = "d1",
+                    categoryOrPeriod = "مسحوبات ومصروفات",
+                    description = "إجمالي المسحوبات والعهد",
+                    amountMinor = 4_295_000L
+                )
+            ),
+            totalCreditsMinor = 5_500_000L,
+            totalDebitsMinor = 4_295_000L,
+            netBalanceMinor = 1_205_000L
+        )
+
+        val savedPos = repo.saveSettlementStatement(positiveSettlement, syncNetDebtToLiabilities = true).getOrThrow()
+        val snapAfterSave = repo.loadLiveSnapshot()
+
+        // Cashbox balance remains untouched
+        assertEquals(500_000L, snapAfterSave.accounts.first { it.id == cashbox.id }.currentBalanceMinor)
+        assertEquals(1, snapAfterSave.settlements.size)
+
+        val contact = snapAfterSave.contacts.firstOrNull { it.id == savedPos.linkedContactId }
+        assertNotNull(contact)
+        assertEquals(5_500_000L, contact!!.totalInvoicedMinor)
+        assertEquals(4_295_000L, contact.totalPaidMinor)
+        assertEquals(1_205_000L, contact.remainingBalanceMinor)
+        assertEquals(0, snapAfterSave.liabilities.size)
+
+        // Updating settlement to net negative creates/updates a liability cleanly without double-counting
+        val updatedNeg = savedPos.copy(
+            debits = savedPos.debits + com.example.data.model.SettlementLineItem(
+                id = "d2",
+                categoryOrPeriod = "خصم إضافي",
+                description = "تسوية إضافية",
+                amountMinor = 2_000_000L
+            ),
+            totalDebitsMinor = 6_295_000L,
+            netBalanceMinor = -795_000L
+        )
+        val savedNeg = repo.saveSettlementStatement(updatedNeg, syncNetDebtToLiabilities = true).getOrThrow()
+        val snapAfterUpdate = repo.loadLiveSnapshot()
+
+        val contactAfterUpdate = snapAfterUpdate.contacts.first { it.id == savedNeg.linkedContactId }
+        assertEquals(5_500_000L, contactAfterUpdate.totalInvoicedMinor)
+        assertEquals(6_295_000L, contactAfterUpdate.totalPaidMinor)
+        assertEquals(-795_000L, contactAfterUpdate.remainingBalanceMinor)
+
+        val linkedLiab = snapAfterUpdate.liabilities.firstOrNull { it.id == savedNeg.linkedLiabilityId }
+        assertNotNull(linkedLiab)
+        assertEquals(795_000L, linkedLiab!!.remainingAmountMinor)
+
+        // Deleting reverses contact deltas cleanly
+        repo.deleteSettlementStatement(savedNeg).getOrThrow()
+        val snapAfterDelete = repo.loadLiveSnapshot()
+        assertEquals(0, snapAfterDelete.settlements.size)
+        val contactAfterDelete = snapAfterDelete.contacts.first { it.id == savedNeg.linkedContactId }
+        assertEquals(0L, contactAfterDelete.remainingBalanceMinor)
     }
 }

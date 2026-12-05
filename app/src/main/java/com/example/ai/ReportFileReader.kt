@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.Charset
 import java.util.Locale
+import java.util.zip.Inflater
 import java.util.zip.ZipInputStream
 import kotlin.math.max
 
@@ -145,19 +146,24 @@ object ReportFileReader {
             )
         }
 
-        // 4. PDF, Audio, Video -> native Gemini multimodal inlineData
+        // 4. PDF, Audio, Video -> native Gemini multimodal inlineData (+ local PDF text extraction when available)
         if (mimeType == "application/pdf" || ext == "pdf" ||
             geminiInlineMimePrefixes.any { mimeType.startsWith(it) } ||
             mimeType in geminiInlineExactMimes
         ) {
             val finalMime = if (ext == "pdf") "application/pdf" else mimeType
+            val pdfExtracted = if (finalMime == "application/pdf") {
+                extractPdfReadableText(bytes).takeIf { it.isNotBlank() }?.take(MAX_EXTRACTED_TEXT_CHARS)
+            } else null
             return AttachedReportFile(
                 uriString = uriString,
                 displayName = displayName,
                 mimeType = finalMime,
                 sizeBytes = sizeBytes,
+                extractedText = pdfExtracted,
                 inlineBytes = bytes,
-                inlineMimeType = finalMime
+                inlineMimeType = finalMime,
+                readNote = if (pdfExtracted != null) "تم استخلاص النصوص المقروءة من ملف PDF محلياً." else null
             )
         }
 
@@ -397,6 +403,126 @@ object ReportFileReader {
             bmp.recycle()
             baos.toByteArray() to "image/jpeg"
         }.getOrElse { bytes to mimeType }
+    }
+
+    internal fun extractPdfReadableText(bytes: ByteArray): String {
+        val rawLatin = String(bytes, Charsets.ISO_8859_1)
+        val out = StringBuilder()
+
+        fun collectPdfOperatorsText(content: String) {
+            // Literal strings inside parentheses: (text) Tj or [(a) -10 (b)] TJ
+            val literalRegex = Regex("""\(([^()\\]*(?:\\.[^()\\]*)*)\)""")
+            val sbLine = StringBuilder()
+            for (m in literalRegex.findAll(content)) {
+                val raw = m.groupValues[1]
+                    .replace("\\n", "\n")
+                    .replace("\\r", " ")
+                    .replace("\\t", " ")
+                    .replace("\\(", "(")
+                    .replace("\\)", ")")
+                    .replace("\\\\", "\\")
+                val readable = decodePdfLiteralText(raw).trim()
+                if (readable.any { it.isLetterOrDigit() }) {
+                    if (sbLine.isNotEmpty()) sbLine.append(' ')
+                    sbLine.append(readable)
+                }
+            }
+            if (sbLine.isNotBlank()) {
+                out.appendLine(sbLine.toString().trim())
+            }
+            // UTF-16BE hex strings: <FEFF...>
+            val hexRegex = Regex("""<FEFF([0-9A-Fa-f\s]+)>""")
+            for (m in hexRegex.findAll(content)) {
+                val hex = m.groupValues[1].replace(Regex("""\s+"""), "")
+                if (hex.length >= 4 && hex.length % 4 == 0) {
+                    val textBytes = ByteArray(hex.length / 2) { i ->
+                        hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+                    }
+                    val decoded = String(textBytes, Charsets.UTF_16BE).trim()
+                    if (decoded.any { it.isLetterOrDigit() }) {
+                        out.appendLine(decoded)
+                    }
+                }
+            }
+        }
+
+        // Parse stream ... endstream blocks
+        var searchIdx = 0
+        while (true) {
+            val streamStart = rawLatin.indexOf("stream", searchIdx)
+            if (streamStart < 0) break
+            var dataStart = streamStart + 6
+            if (dataStart < rawLatin.length && rawLatin[dataStart] == '\r') dataStart++
+            if (dataStart < rawLatin.length && rawLatin[dataStart] == '\n') dataStart++
+            val streamEnd = rawLatin.indexOf("endstream", dataStart)
+            if (streamEnd <= dataStart) break
+
+            val headerWindow = rawLatin.substring((streamStart - 160).coerceAtLeast(0), streamStart)
+            val streamBytes = bytes.copyOfRange(dataStart, streamEnd)
+            val textChunk = if (headerWindow.contains("FlateDecode", ignoreCase = true)) {
+                inflateBytesSafely(streamBytes)?.let { String(it, Charsets.ISO_8859_1) } ?: ""
+            } else {
+                rawLatin.substring(dataStart, streamEnd)
+            }
+            if (textChunk.contains("Tj", ignoreCase = false) ||
+                textChunk.contains("TJ", ignoreCase = false) ||
+                textChunk.contains("BT")
+            ) {
+                collectPdfOperatorsText(textChunk)
+            }
+            searchIdx = streamEnd + 9
+        }
+
+        // Also check direct UTF-8 Arabic lines if PDF wasn't compressed in streams
+        if (out.isBlank()) {
+            val utf8Lines = String(bytes, Charsets.UTF_8)
+                .lines()
+                .map { it.trim() }
+                .filter { line ->
+                    line.length >= 4 &&
+                        !line.startsWith("%PDF") &&
+                        !line.startsWith("xref") &&
+                        !line.contains(" obj") &&
+                        line.any { ch -> ch in '\u0600'..'\u06FF' }
+                }
+            utf8Lines.forEach { out.appendLine(it) }
+        }
+
+        return out.toString().trim()
+    }
+
+    private fun decodePdfLiteralText(raw: String): String {
+        val bytes = raw.toByteArray(Charsets.ISO_8859_1)
+        return if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        } else {
+            decodeTextWithArabicFallback(bytes)
+        }
+    }
+
+    private fun inflateBytesSafely(compressed: ByteArray): ByteArray? {
+        return runCatching {
+            val inflater = Inflater()
+            try {
+                inflater.setInput(compressed)
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var guard = 0
+                while (!inflater.finished() && guard < 2000) {
+                    val count = inflater.inflate(buf)
+                    if (count == 0) {
+                        if (inflater.needsInput()) break
+                        guard++
+                        continue
+                    }
+                    out.write(buf, 0, count)
+                    guard++
+                }
+                out.toByteArray()
+            } finally {
+                inflater.end()
+            }
+        }.getOrNull()
     }
 
     private fun extractReadableStringsFromBinary(bytes: ByteArray): String {

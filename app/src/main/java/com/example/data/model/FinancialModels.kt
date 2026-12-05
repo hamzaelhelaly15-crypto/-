@@ -859,3 +859,35 @@ data class UserSettings(
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }
+
+@Keep
+@IgnoreExtraProperties
+data class SettlementLineItem(
+    val id: String = "",
+    val categoryOrPeriod: String = "",
+    val description: String = "",
+    val amountMinor: Long = 0L,
+    val notes: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SettlementStatementRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "كشف حساب وتسوية (لنا وعلينا)",
+    val partyName: String = "",
+    val scope: String = FinancialScope.COMPANY.name,
+    val currency: String = "EGP",
+    val credits: List<SettlementLineItem> = emptyList(), // أولاً: اللي لينا (عمولات / مستحقات)
+    val debits: List<SettlementLineItem> = emptyList(),  // ثانياً: اللي علينا / المخصوم (مسحوبات / سلف / مصروفات)
+    val totalCreditsMinor: Long = 0L,
+    val totalDebitsMinor: Long = 0L,
+    val netBalanceMinor: Long = 0L, // موجب = مستحق لنا | سالب = مستحق علينا
+    val linkedContactId: String? = null,
+    val linkedLiabilityId: String? = null,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+

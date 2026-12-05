@@ -1,12 +1,15 @@
 package com.example
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -284,7 +287,14 @@ private fun AuthenticatedFinanceApp(
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
-    val repository = remember(session.uid) { FinancialRepository(context, connectivityObserver) }
+    val repository = remember(session.uid, session.email) {
+        FinancialRepository(
+            context = context,
+            networkProvider = connectivityObserver,
+            fallbackUid = session.uid,
+            fallbackEmail = session.email
+        )
+    }
     val viewModel: FinanceViewModel = viewModel(
         key = session.uid,
         factory = remember(session.uid, repository) {
@@ -302,6 +312,7 @@ private fun AuthenticatedFinanceApp(
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showInitialInventoryDialog by remember { mutableStateOf(false) }
+    var pendingAutoMicLaunch by remember { mutableStateOf(false) }
 
     LaunchedEffect(feedback) {
         val msg = feedback
@@ -372,6 +383,25 @@ private fun AuthenticatedFinanceApp(
             val targetIndex = historyIndex + 1
             historyIndex = targetIndex
             applyNavControllerRoute(navHistory[targetIndex])
+        }
+    }
+
+    val dashboardReportPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.attachReportFromUri(
+                context = context,
+                uri = uri,
+                autoAnalyze = true
+            )
+            navigateToRoute(AppRoutes.AI_ASSISTANT)
         }
     }
 
@@ -745,7 +775,17 @@ private fun AuthenticatedFinanceApp(
                                             onOpenDebts = { navigateToRoute(AppRoutes.debts(tab = 0)) },
                                             onOpenAiAssistant = { navigateToRoute(AppRoutes.AI_ASSISTANT) },
                                             onOpenAlerts = { navigateToRoute(AppRoutes.ALERTS) },
-                                            onOpenCostControl = { navigateToRoute(AppRoutes.COST_CONTROL) }
+                                            onOpenCostControl = { navigateToRoute(AppRoutes.COST_CONTROL) },
+                                            onOpenContacts = { navigateToRoute(AppRoutes.CONTACTS) },
+                                            onOpenReports = { navigateToRoute(AppRoutes.REPORTS) },
+                                            onOpenTransactions = { navigateToRoute(AppRoutes.transactions(openAdd = false)) },
+                                            onOpenVoiceMic = {
+                                                pendingAutoMicLaunch = true
+                                                navigateToRoute(AppRoutes.AI_ASSISTANT)
+                                            },
+                                            onPickReportFile = {
+                                                dashboardReportPickerLauncher.launch(arrayOf("*/*"))
+                                            }
                                         )
                                     }
                                 }
@@ -851,6 +891,8 @@ private fun AuthenticatedFinanceApp(
                                     AiAssistantScreen(
                                         bundle = state.data,
                                         viewModel = viewModel,
+                                        autoStartMic = pendingAutoMicLaunch,
+                                        onAutoMicConsumed = { pendingAutoMicLaunch = false },
                                         onOpenFilteredTransactions = {
                                             navigateToRoute(AppRoutes.transactions(openAdd = false))
                                         }
@@ -861,6 +903,13 @@ private fun AuthenticatedFinanceApp(
                                     AlertsScreen(
                                         bundle = state.data,
                                         onOpenSettings = { navigateToRoute(AppRoutes.SETTINGS) }
+                                    )
+                                }
+
+                                composable(AppRoutes.PO_EVENTS_HUB) {
+                                    PoAndEventsHubScreen(
+                                        bundle = state.data,
+                                        viewModel = viewModel
                                     )
                                 }
 

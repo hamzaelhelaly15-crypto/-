@@ -24,6 +24,7 @@ import com.example.data.model.CateringCosting
 import com.example.data.model.ContactRecord
 import com.example.data.model.ExportCosting
 import com.example.data.model.FinancialAccount
+import com.example.data.model.FinancialScope
 import com.example.data.model.InventoryItem
 import com.example.data.model.LiabilityRecord
 import com.example.data.model.LiabilityStatus
@@ -40,6 +41,7 @@ import com.example.data.model.PoEventRecord
 import com.example.data.model.PoEventType
 import com.example.data.model.PoEventStatus
 import com.example.data.model.CostCenter
+import com.example.data.model.SettlementStatementRecord
 import com.example.data.security.CryptoBox
 import com.example.data.sync.CloudTransport
 import com.example.data.sync.ConnectivityObserver
@@ -81,6 +83,7 @@ data class LiveFinancialSnapshot(
     val cateringCostings: List<CateringCosting>,
     val exportCostings: List<ExportCosting>,
     val poEvents: List<PoEventRecord>,
+    val settlements: List<SettlementStatementRecord> = emptyList(),
     val settings: UserSettings,
     val overview: CombinedFinancialOverview,
     val projectSummaries: List<ProjectFinancialSummary>,
@@ -92,11 +95,15 @@ class FinancialRepository(
     private val cloudTransport: CloudTransport,
     private val networkProvider: NetworkStatusProvider,
     private val uidProvider: () -> String?,
-    private val emailProvider: () -> String
+    private val emailProvider: () -> String,
+    private val fallbackUid: String? = null,
+    private val fallbackEmail: String = "owner"
 ) {
     constructor(
         context: Context,
-        networkProvider: NetworkStatusProvider? = null
+        networkProvider: NetworkStatusProvider? = null,
+        fallbackUid: String? = null,
+        fallbackEmail: String = "owner"
     ) : this(
         roomDb = AppDatabase.getInstance(context.applicationContext),
         cloudTransport = FirestoreCloudTransport(
@@ -127,8 +134,10 @@ class FinancialRepository(
                 ?: runCatching {
                     EncryptedSessionStore(context.applicationContext).loadSession()?.email
                 }.getOrNull()
-                ?: "owner"
-        }
+                ?: fallbackEmail
+        },
+        fallbackUid = fallbackUid,
+        fallbackEmail = fallbackEmail
     )
 
     private val financialDao = roomDb.financialDao()
@@ -142,14 +151,14 @@ class FinancialRepository(
     )
 
     fun authorizedUserIdOrNull(): String? =
-        uidProvider()?.takeIf { it.isNotBlank() }
+        uidProvider()?.takeIf { it.isNotBlank() } ?: fallbackUid?.takeIf { it.isNotBlank() }
 
     private fun requireUserId(): String =
         authorizedUserIdOrNull()
             ?: throw IllegalStateException("غير مصرح: يجب تسجيل الدخول بحساب المالك المعتمد أولاً.")
 
     private fun userEmail(): String =
-        emailProvider().ifBlank { "owner" }
+        emailProvider().takeIf { it.isNotBlank() && it != "owner" } ?: fallbackEmail.ifBlank { "owner" }
 
     private fun newId(): String =
         UUID.randomUUID().toString().replace("-", "").take(20)
@@ -327,6 +336,9 @@ class FinancialRepository(
     fun observePoEvents(uid: String): Flow<List<PoEventRecord>> =
         observeLocalCollection(uid, CollectionNames.PO_EVENTS, LocalJsonCodec::decodePoEvent)
 
+    fun observeSettlements(uid: String): Flow<List<SettlementStatementRecord>> =
+        observeLocalCollection(uid, CollectionNames.SETTLEMENTS, LocalJsonCodec::decodeSettlement)
+
     fun observeAuditLogs(uid: String): Flow<List<AuditLog>> =
         observeLocalCollection(uid, CollectionNames.AUDIT_LOGS, LocalJsonCodec::decodeAuditLog)
 
@@ -430,6 +442,83 @@ class FinancialRepository(
             }
             triggerBackgroundSync(uid)
             Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Ensures at least one active account/cashbox exists so voice commands, quick entry,
+     * and report imports never fail on a fresh empty database.
+     */
+    suspend fun ensureDefaultAccount(preferredScope: FinancialScope = FinancialScope.COMPANY): FinancialAccount {
+        val uid = requireUserId()
+        val existing = loadCollectionDirect(uid, CollectionNames.ACCOUNTS, LocalJsonCodec::decodeAccount)
+            .filter { !it.archived }
+        existing.firstOrNull { it.scope == preferredScope.name }?.let { return it }
+        existing.firstOrNull()?.let { return it }
+
+        val defaultAccount = FinancialAccount(
+            userId = uid,
+            scope = preferredScope.name,
+            accountType = com.example.data.model.AccountType.CASHBOX.name,
+            name = "الخزينة الرئيسية",
+            currency = "EGP",
+            openingBalanceMinor = 0L,
+            currentBalanceMinor = 0L,
+            notes = "خزينة افتراضية أُنشئت تلقائياً عند أول تسجيل"
+        )
+        val newId = saveAccount(defaultAccount).getOrThrow()
+        return defaultAccount.copy(id = newId)
+    }
+
+    suspend fun recordCustomerReceivable(
+        partyName: String,
+        amountMinor: Long,
+        description: String,
+        scope: FinancialScope = FinancialScope.COMPANY
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val cleanName = partyName.trim().ifBlank { "جهة غير محددة" }
+            require(amountMinor > 0L) { "المبلغ يجب أن يكون أكبر من الصفر" }
+            val existingContacts = loadCollectionDirect(uid, CollectionNames.CONTACTS, LocalJsonCodec::decodeContact)
+            val matched = existingContacts.firstOrNull {
+                it.name.trim().equals(cleanName, ignoreCase = true)
+            }
+            val now = nowTimestamp()
+            val target = if (matched != null) {
+                val newInvoiced = matched.totalInvoicedMinor + amountMinor
+                val newRemaining = matched.openingBalanceMinor + newInvoiced - matched.totalPaidMinor
+                val noteLine = buildString {
+                    matched.notes?.takeIf { it.isNotBlank() }?.let { append(it).append(" | ") }
+                    append("${MoneyMath.formatDate(System.currentTimeMillis())}: $description (+${MoneyMath.formatMoney(amountMinor)})")
+                }.take(1000)
+                matched.copy(
+                    totalInvoicedMinor = newInvoiced,
+                    remainingBalanceMinor = newRemaining,
+                    notes = noteLine,
+                    updatedAt = now
+                )
+            } else {
+                ContactRecord(
+                    userId = uid,
+                    scope = scope.name,
+                    contactType = com.example.data.model.ContactType.CUSTOMER.name,
+                    name = cleanName,
+                    openingBalanceMinor = 0L,
+                    totalInvoicedMinor = amountMinor,
+                    totalPaidMinor = 0L,
+                    remainingBalanceMinor = amountMinor,
+                    currency = "EGP",
+                    notes = description.take(1000),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            }
+            saveContact(target)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1538,6 +1627,8 @@ class FinancialRepository(
             .sortedBy { it.shipmentName }
         val poEvents = loadCollectionDirect(uid, CollectionNames.PO_EVENTS, LocalJsonCodec::decodePoEvent)
             .sortedByDescending { it.createdAt }
+        val settlements = loadCollectionDirect(uid, CollectionNames.SETTLEMENTS, LocalJsonCodec::decodeSettlement)
+            .sortedByDescending { it.updatedAtMillis }
         val settings = financialDao.getRecord(uid, CollectionNames.SETTINGS, SETTINGS_DOC_ID)
             ?.let { runCatching { LocalJsonCodec.decodeSettings(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
             ?: UserSettings(id = SETTINGS_DOC_ID, userId = uid)
@@ -1557,11 +1648,223 @@ class FinancialRepository(
             cateringCostings = cateringCostings,
             exportCostings = exportCostings,
             poEvents = poEvents,
+            settlements = settlements,
             settings = settings,
             overview = FinancialEngine.computeCombinedOverview(accounts, assets, liabilities, transactions),
             projectSummaries = FinancialEngine.computeProjectSummaries(projects, transactions),
             prioritizedDebts = FinancialEngine.prioritizeDebts(liabilities)
         )
+    }
+
+    suspend fun saveSettlementStatement(
+        statement: SettlementStatementRecord,
+        syncNetDebtToLiabilities: Boolean = true
+    ): Result<SettlementStatementRecord> {
+        return try {
+            val uid = requireUserId()
+            val cleanParty = statement.partyName.trim()
+            require(cleanParty.isNotBlank()) { "يرجى إدخال اسم الجهة أو الشخص المرتبط بالتسوية" }
+
+            val cleanCredits = statement.credits.filter { it.amountMinor > 0L }.mapIndexed { idx, item ->
+                item.copy(
+                    id = item.id.ifBlank { "cr_${idx + 1}_${newId().take(6)}" },
+                    categoryOrPeriod = item.categoryOrPeriod.trim().ifBlank { "مستحق ${idx + 1}" },
+                    description = item.description.trim().ifBlank { item.categoryOrPeriod.trim() }
+                )
+            }
+            val cleanDebits = statement.debits.filter { it.amountMinor > 0L }.mapIndexed { idx, item ->
+                item.copy(
+                    id = item.id.ifBlank { "db_${idx + 1}_${newId().take(6)}" },
+                    categoryOrPeriod = item.categoryOrPeriod.trim().ifBlank { "خصم / سلفة ${idx + 1}" },
+                    description = item.description.trim().ifBlank { item.categoryOrPeriod.trim() }
+                )
+            }
+            require(cleanCredits.isNotEmpty() || cleanDebits.isNotEmpty()) {
+                "يرجى إضافة بند واحد على الأقل في كشف المستحقات أو المسحوبات"
+            }
+
+            val totalCredits = cleanCredits.sumOf { it.amountMinor }
+            val totalDebits = cleanDebits.sumOf { it.amountMinor }
+            val netBalance = totalCredits - totalDebits
+            val now = nowTimestamp()
+            val nowMs = System.currentTimeMillis()
+            val docId = statement.id.ifBlank { "stl_${newId()}" }
+
+            val saved = roomDb.withTransaction {
+                val existing = financialDao.getRecord(uid, CollectionNames.SETTLEMENTS, docId)
+                    ?.let { runCatching { LocalJsonCodec.decodeSettlement(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+
+                val prevCredits = existing?.totalCreditsMinor ?: 0L
+                val prevDebits = existing?.totalDebitsMinor ?: 0L
+
+                val contacts = loadCollectionDirect(uid, CollectionNames.CONTACTS, LocalJsonCodec::decodeContact)
+                val targetContact = existing?.linkedContactId?.let { cid -> contacts.firstOrNull { it.id == cid } }
+                    ?: contacts.firstOrNull { it.name.trim().equals(cleanParty, ignoreCase = true) }
+
+                val contactId = targetContact?.id ?: newId()
+                val newInvoiced = ((targetContact?.totalInvoicedMinor ?: 0L) - prevCredits + totalCredits).coerceAtLeast(0L)
+                val newPaid = ((targetContact?.totalPaidMinor ?: 0L) - prevDebits + totalDebits).coerceAtLeast(0L)
+                val opening = targetContact?.openingBalanceMinor ?: 0L
+                val newRemaining = opening + newInvoiced - newPaid
+                val settlementNote = "${MoneyMath.formatDate(nowMs)}: ${statement.title.ifBlank { "تسوية حساب" }} (لنا ${MoneyMath.formatMoney(totalCredits)} - مخصوم ${MoneyMath.formatMoney(totalDebits)} = صافي ${MoneyMath.formatMoney(netBalance)})"
+
+                val updatedContact = if (targetContact != null) {
+                    targetContact.copy(
+                        totalInvoicedMinor = newInvoiced,
+                        totalPaidMinor = newPaid,
+                        remainingBalanceMinor = newRemaining,
+                        notes = settlementNote.take(1000),
+                        updatedAt = now
+                    )
+                } else {
+                    ContactRecord(
+                        id = contactId,
+                        userId = uid,
+                        scope = FinancialScope.safeValueOf(statement.scope).name,
+                        contactType = com.example.data.model.ContactType.CUSTOMER.name,
+                        name = cleanParty.take(140),
+                        openingBalanceMinor = 0L,
+                        totalInvoicedMinor = newInvoiced,
+                        totalPaidMinor = newPaid,
+                        remainingBalanceMinor = newRemaining,
+                        currency = statement.currency.ifBlank { "EGP" },
+                        notes = settlementNote.take(1000),
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                }
+                upsertOfflineInTx(uid, CollectionNames.CONTACTS, contactId, LocalJsonCodec.encodeContact(updatedContact))
+
+                var linkedLiabilityId: String? = existing?.linkedLiabilityId
+                if (syncNetDebtToLiabilities) {
+                    if (netBalance < 0L) {
+                        val owedMinor = kotlin.math.abs(netBalance)
+                        val liabId = linkedLiabilityId ?: newId()
+                        val existingLiab = financialDao.getRecord(uid, CollectionNames.LIABILITIES, liabId)
+                            ?.let { runCatching { LocalJsonCodec.decodeLiability(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+                        val liab = LiabilityRecord(
+                            id = liabId,
+                            userId = uid,
+                            scope = FinancialScope.safeValueOf(statement.scope).name,
+                            category = com.example.data.model.LiabilityCategory.COMPANY_DEBT.name,
+                            title = statement.title.ifBlank { "صافي تسوية مستحقة لـ $cleanParty" }.take(160),
+                            creditorName = cleanParty.take(140),
+                            originalAmountMinor = owedMinor,
+                            paidAmountMinor = 0L,
+                            remainingAmountMinor = owedMinor,
+                            currency = statement.currency.ifBlank { "EGP" },
+                            dueDateMillis = existingLiab?.dueDateMillis ?: (nowMs + 7L * 86_400_000L),
+                            status = LiabilityStatus.ACTIVE.name,
+                            notes = settlementNote.take(1000),
+                            createdAt = existingLiab?.createdAt ?: now,
+                            updatedAt = now
+                        )
+                        upsertOfflineInTx(uid, CollectionNames.LIABILITIES, liabId, LocalJsonCodec.encodeLiability(liab))
+                        linkedLiabilityId = liabId
+                    } else if (!linkedLiabilityId.isNullOrBlank()) {
+                        val existingLiab = financialDao.getRecord(uid, CollectionNames.LIABILITIES, linkedLiabilityId)
+                            ?.let { runCatching { LocalJsonCodec.decodeLiability(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+                        if (existingLiab != null) {
+                            upsertOfflineInTx(
+                                uid,
+                                CollectionNames.LIABILITIES,
+                                linkedLiabilityId,
+                                LocalJsonCodec.encodeLiability(
+                                    existingLiab.copy(
+                                        remainingAmountMinor = 0L,
+                                        paidAmountMinor = existingLiab.originalAmountMinor,
+                                        status = LiabilityStatus.SETTLED.name,
+                                        updatedAt = now
+                                    )
+                                )
+                            )
+                        }
+                        linkedLiabilityId = null
+                    }
+                }
+
+                val cleanRecord = statement.copy(
+                    id = docId,
+                    userId = uid,
+                    title = statement.title.trim().ifBlank { "كشف حساب وتسوية (لنا وعلينا)" }.take(180),
+                    partyName = cleanParty.take(140),
+                    scope = FinancialScope.safeValueOf(statement.scope).name,
+                    currency = statement.currency.ifBlank { "EGP" },
+                    credits = cleanCredits,
+                    debits = cleanDebits,
+                    totalCreditsMinor = totalCredits,
+                    totalDebitsMinor = totalDebits,
+                    netBalanceMinor = netBalance,
+                    linkedContactId = contactId,
+                    linkedLiabilityId = linkedLiabilityId,
+                    createdAtMillis = existing?.createdAtMillis ?: nowMs,
+                    updatedAtMillis = nowMs
+                )
+                upsertOfflineInTx(uid, CollectionNames.SETTLEMENTS, docId, LocalJsonCodec.encodeSettlement(cleanRecord))
+                appendAuditInTx(
+                    uid = uid,
+                    action = if (existing == null) AuditAction.CREATE else AuditAction.UPDATE,
+                    entityType = "Settlement",
+                    entityId = docId,
+                    summary = "حفظ كشف تسوية ($cleanParty): لنا ${MoneyMath.formatMoney(totalCredits)} | مخصوم/علينا ${MoneyMath.formatMoney(totalDebits)} | الصافي ${MoneyMath.formatMoney(netBalance)}"
+                )
+                cleanRecord
+            }
+            triggerBackgroundSync(uid)
+            Result.success(saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSettlementStatement(statement: SettlementStatementRecord): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val now = nowTimestamp()
+            roomDb.withTransaction {
+                if (!statement.linkedContactId.isNullOrBlank()) {
+                    val contact = financialDao.getRecord(uid, CollectionNames.CONTACTS, statement.linkedContactId)
+                        ?.let { runCatching { LocalJsonCodec.decodeContact(CryptoBox.decrypt(it.encryptedPayload)) }.getOrNull() }
+                    if (contact != null) {
+                        val newInv = (contact.totalInvoicedMinor - statement.totalCreditsMinor).coerceAtLeast(0L)
+                        val newPaid = (contact.totalPaidMinor - statement.totalDebitsMinor).coerceAtLeast(0L)
+                        val newRem = contact.openingBalanceMinor + newInv - newPaid
+                        upsertOfflineInTx(
+                            uid,
+                            CollectionNames.CONTACTS,
+                            contact.id,
+                            LocalJsonCodec.encodeContact(
+                                contact.copy(
+                                    totalInvoicedMinor = newInv,
+                                    totalPaidMinor = newPaid,
+                                    remainingBalanceMinor = newRem,
+                                    updatedAt = now
+                                )
+                            )
+                        )
+                    }
+                }
+                if (!statement.linkedLiabilityId.isNullOrBlank()) {
+                    deleteOfflineInTx(uid, CollectionNames.LIABILITIES, statement.linkedLiabilityId)
+                }
+                deleteOfflineInTx(uid, CollectionNames.SETTLEMENTS, statement.id)
+                appendAuditInTx(
+                    uid = uid,
+                    action = AuditAction.DELETE,
+                    entityType = "Settlement",
+                    entityId = statement.id,
+                    summary = "حذف كشف التسوية: ${statement.title} (${statement.partyName})"
+                )
+            }
+            triggerBackgroundSync(uid)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun upsertPoEvent(item: PoEventRecord): Result<PoEventRecord> {

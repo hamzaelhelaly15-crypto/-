@@ -757,5 +757,93 @@ class AssistantCommandExecutorRobolectricTest {
         )
         assertTrue(errJson.contains("Simulated local error"))
     }
+
+    @Test
+    fun `spoken Arabic numbers work on empty DB auto-create treasury and classify incoming outgoing debts and receivables`() = runBlocking {
+        // 1. Bare spoken number ("سجل لي خمسة") on completely empty DB auto-creates "الخزينة الرئيسية"
+        val bareRes = engine.processPrompt(
+            prompt = "سجل لي خمسة",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+        val choicePending = bareRes.pendingAction as? PendingAssistantAction.ChooseTransactionKind
+        assertNotNull(choicePending)
+        assertEquals(500L, choicePending!!.amountMinor)
+        assertEquals("الخزينة الرئيسية", choicePending.account.name)
+
+        // Confirm as incoming ("اللي داخل")
+        val confirmedIn = engine.confirmPendingAction(choicePending.copy(selectedChoice = "INCOME")) as AssistantExecutionOutcome.Reply
+        assertTrue(confirmedIn.actionSucceeded)
+        assertEquals(500L, repo.loadLiveSnapshot().accounts.first().currentBalanceMinor)
+
+        // 2. Spoken expense ("صرفت خمس آلاف نقل")
+        val expRes = engine.processPrompt(
+            prompt = "صرفت خمس آلاف نقل",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+        val expPending = expRes.pendingAction as? PendingAssistantAction.CreateTransaction
+        assertNotNull(expPending)
+        assertEquals(TransactionType.EXPENSE, expPending!!.txType)
+        assertEquals(500_000L, expPending.amountMinor)
+
+        // 3. Spoken receivable ("لينا عند سالم الفين جنيه")
+        val recRes = engine.processPrompt(
+            prompt = "لينا عند سالم الفين جنيه",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+        val recPending = recRes.pendingAction as? PendingAssistantAction.CreateReceivable
+        assertNotNull(recPending)
+        assertEquals(200_000L, recPending!!.amountMinor)
+        assertTrue(recPending.partyName.contains("سالم"))
+        val recConfirmed = engine.confirmPendingAction(recPending) as AssistantExecutionOutcome.Reply
+        assertTrue(recConfirmed.actionSucceeded)
+        assertTrue(repo.loadLiveSnapshot().contacts.any { it.name.contains("سالم") && it.remainingBalanceMinor == 200_000L })
+
+        // 4. Spoken liability ("عليا خمسمية لمحمد")
+        val liabRes = engine.processPrompt(
+            prompt = "عليا خمسمية لمحمد",
+            pendingAction = null,
+            isOnline = false
+        ) as AssistantExecutionOutcome.Reply
+        val liabPending = liabRes.pendingAction as? PendingAssistantAction.CreateLiability
+        assertNotNull(liabPending)
+        assertEquals(50_000L, liabPending!!.originalAmountMinor)
+        assertEquals("محمد", liabPending.creditorName)
+    }
+
+    @Test
+    fun `dual owner emails local sync visual state and fresh empty-account alert suppression behave cleanly`() {
+        assertTrue(com.example.data.auth.OwnerLockValidator.isAuthorizedEmail("elhelaly16016@gmail.com"))
+        assertTrue(com.example.data.auth.OwnerLockValidator.isAuthorizedEmail("hamzaelhelaly15@gmail.com"))
+        assertFalse(com.example.data.auth.OwnerLockValidator.isAuthorizedEmail("stranger@gmail.com"))
+
+        val localStatus = com.example.data.sync.SyncStatusSummary(
+            pendingCount = 3,
+            isOnline = false,
+            isCloudLinked = false
+        )
+        assertEquals(com.example.data.sync.SyncVisualState.LOCAL_ONLY, localStatus.visualState)
+
+        val freshAccount = FinancialAccount(
+            id = "acc_default",
+            name = "الخزينة الرئيسية",
+            scope = FinancialScope.COMPANY.name,
+            openingBalanceMinor = 0L,
+            currentBalanceMinor = 0L
+        )
+        val alertsOnFresh = com.example.domain.FinancialEngine.generateAlerts(
+            accounts = listOf(freshAccount),
+            liabilities = emptyList(),
+            projects = emptyList(),
+            transactions = emptyList(),
+            inventoryItems = emptyList(),
+            productionRuns = emptyList(),
+            contacts = emptyList(),
+            settings = com.example.data.model.UserSettings()
+        )
+        assertFalse(alertsOnFresh.any { it.id == "low_cash" })
+    }
 }
 

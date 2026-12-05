@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class SyncVisualState(val arabicLabel: String) {
+    LOCAL_ONLY("محفوظ محلياً"),
     OFFLINE("غير متصل"),
     PENDING("في انتظار المزامنة"),
     SYNCING("جاري المزامنة..."),
@@ -34,6 +35,7 @@ enum class SyncVisualState(val arabicLabel: String) {
 @androidx.compose.runtime.Immutable
 data class SyncStatusSummary(
     val isOnline: Boolean = false,
+    val isCloudLinked: Boolean = true,
     val pendingCount: Int = 0,
     val failedCount: Int = 0,
     val isSyncing: Boolean = false,
@@ -43,6 +45,7 @@ data class SyncStatusSummary(
     val visualState: SyncVisualState
         get() = when {
             isSyncing -> SyncVisualState.SYNCING
+            !isCloudLinked -> SyncVisualState.LOCAL_ONLY
             !isOnline -> SyncVisualState.OFFLINE
             failedCount > 0 -> SyncVisualState.FAILED
             pendingCount > 0 -> SyncVisualState.PENDING
@@ -70,13 +73,15 @@ class SyncEngine(
             Triple(lastAt, err ?: dbErr, Unit)
         }
     ) { online, pending, failed, syncing, meta ->
+        val cloudLinked = runCatching { transport.isAuthenticatedAndVerifiedFor(uid) }.getOrDefault(false)
         SyncStatusSummary(
             isOnline = online,
+            isCloudLinked = cloudLinked,
             pendingCount = pending,
             failedCount = failed,
             isSyncing = syncing,
             lastSyncedAtMillis = meta.first,
-            lastError = meta.second
+            lastError = if (cloudLinked) meta.second else null
         )
     }.flowOn(Dispatchers.IO)
 

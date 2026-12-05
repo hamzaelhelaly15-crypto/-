@@ -601,38 +601,43 @@ fun TransactionEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (accounts.isEmpty()) {
-                    Text("يجب إنشاء خزينة أو حساب بنكي أولاً قبل تسجيل المعاملات.", color = LossRed)
-                } else {
-                    if (initial != null) {
-                        Text(
-                            "تعديل بيانات القيد (التاريخ/التصنيف/المشروع/الوصف). لتعديل المبلغ أو الحساب أو الجهة، احذف القيد ليُعكس أثره المحاسبي ثم أنشئ قيداً جديداً.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ElectricBlue
-                        )
-                    }
-                    val isCreate = initial == null
-                    DropdownSelectorField(
-                        label = "نوع المعاملة",
-                        selectedText = txType.arabicLabel,
-                        options = TransactionType.entries.map { it to it.arabicLabel },
-                        enabled = isCreate,
-                        onSelected = {
-                            txType = it
-                            if (it == TransactionType.INTERNAL_TRANSFER ||
-                                it == TransactionType.OWNER_CONTRIBUTION ||
-                                it == TransactionType.OWNER_WITHDRAWAL
-                            ) {
-                                scope = TxScope.INTER_ACCOUNT
-                            }
+                    Text(
+                        "لا توجد خزينة مسجلة بعد — سيتم إنشاء «الخزينة الرئيسية» تلقائياً عند الحفظ.",
+                        color = ElectricBlue,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (initial != null) {
+                    Text(
+                        "تعديل بيانات القيد (التاريخ/التصنيف/المشروع/الوصف). لتعديل المبلغ أو الحساب أو الجهة، احذف القيد ليُعكس أثره المحاسبي ثم أنشئ قيداً جديداً.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ElectricBlue
+                    )
+                }
+                val isCreate = initial == null
+                DropdownSelectorField(
+                    label = "نوع المعاملة",
+                    selectedText = txType.arabicLabel,
+                    options = TransactionType.entries.map { it to it.arabicLabel },
+                    enabled = isCreate,
+                    onSelected = {
+                        txType = it
+                        if (it == TransactionType.INTERNAL_TRANSFER ||
+                            it == TransactionType.OWNER_CONTRIBUTION ||
+                            it == TransactionType.OWNER_WITHDRAWAL
+                        ) {
+                            scope = TxScope.INTER_ACCOUNT
                         }
-                    )
-                    DropdownSelectorField(
-                        label = "الذمة المالية",
-                        selectedText = scope.arabicLabel,
-                        options = TxScope.entries.map { it to it.arabicLabel },
-                        enabled = isCreate,
-                        onSelected = { scope = it }
-                    )
+                    }
+                )
+                DropdownSelectorField(
+                    label = "الذمة المالية",
+                    selectedText = scope.arabicLabel,
+                    options = TxScope.entries.map { it to it.arabicLabel },
+                    enabled = isCreate,
+                    onSelected = { scope = it }
+                )
+                if (accounts.isNotEmpty()) {
                     DropdownSelectorField(
                         label = if (isTransfer) "من حساب *" else "الحساب / الخزينة *",
                         selectedText = selectedAccount?.name ?: "اختر الحساب",
@@ -652,76 +657,76 @@ fun TransactionEditorDialog(
                             onSelected = { targetAccount = it }
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = amountText,
-                            onValueChange = { amountText = it },
-                            label = { Text("المبلغ *") },
-                            enabled = isCreate,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(2f)
-                        )
-                        OutlinedTextField(
-                            value = currency,
-                            onValueChange = { currency = it.uppercase() },
-                            label = { Text("العملة") },
-                            enabled = isCreate,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (currency != "EGP") {
-                        OutlinedTextField(
-                            value = rateText,
-                            onValueChange = { rateText = it },
-                            label = { Text("سعر الصرف إلى الجنيه (يدوي)") },
-                            enabled = isCreate,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = { Text("التصنيف *") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("المبلغ *") },
+                        enabled = isCreate,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(2f)
                     )
                     OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        label = { Text("الوصف / البيان *") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = currency,
+                        onValueChange = { currency = it.uppercase() },
+                        label = { Text("العملة") },
+                        enabled = isCreate,
+                        modifier = Modifier.weight(1f)
                     )
-                    DropdownSelectorField(
-                        label = "وسيلة الدفع",
-                        selectedText = paymentMethod.arabicLabel,
-                        options = PaymentMethod.entries.map { it to it.arabicLabel },
-                        onSelected = { paymentMethod = it }
-                    )
-                    if (projects.isNotEmpty()) {
-                        DropdownSelectorField(
-                            label = "المشروع (اختياري)",
-                            selectedText = selectedProject?.name ?: "بدون مشروع",
-                            options = listOf(null to "بدون مشروع") + projects.map { it to it.name },
-                            onSelected = { selectedProject = it }
-                        )
-                    }
-                    if (contacts.isNotEmpty()) {
-                        DropdownSelectorField(
-                            label = "العميل / المورد (اختياري)",
-                            selectedText = selectedContact?.name ?: "بدون جهة",
-                            options = listOf(null to "بدون جهة") + contacts.map { it to it.name },
-                            enabled = isCreate,
-                            onSelected = { selectedContact = it }
-                        )
-                    }
-                    DatePickerField(label = "التاريخ", dateMillis = dateMillis, onDateSelected = { dateMillis = it })
+                }
+                if (currency != "EGP") {
                     OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text("ملاحظات / رقم فاتورة") },
+                        value = rateText,
+                        onValueChange = { rateText = it },
+                        label = { Text("سعر الصرف إلى الجنيه (يدوي)") },
+                        enabled = isCreate,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text("التصنيف *") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("الوصف / البيان *") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DropdownSelectorField(
+                    label = "وسيلة الدفع",
+                    selectedText = paymentMethod.arabicLabel,
+                    options = PaymentMethod.entries.map { it to it.arabicLabel },
+                    onSelected = { paymentMethod = it }
+                )
+                if (projects.isNotEmpty()) {
+                    DropdownSelectorField(
+                        label = "المشروع (اختياري)",
+                        selectedText = selectedProject?.name ?: "بدون مشروع",
+                        options = listOf(null to "بدون مشروع") + projects.map { it to it.name },
+                        onSelected = { selectedProject = it }
+                    )
+                }
+                if (contacts.isNotEmpty()) {
+                    DropdownSelectorField(
+                        label = "العميل / المورد (اختياري)",
+                        selectedText = selectedContact?.name ?: "بدون جهة",
+                        options = listOf(null to "بدون جهة") + contacts.map { it to it.name },
+                        enabled = isCreate,
+                        onSelected = { selectedContact = it }
+                    )
+                }
+                DatePickerField(label = "التاريخ", dateMillis = dateMillis, onDateSelected = { dateMillis = it })
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("ملاحظات / رقم فاتورة") },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 if (error != null) Text(error.orEmpty(), color = LossRed, style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -730,10 +735,10 @@ fun TransactionEditorDialog(
                 val acc = selectedAccount
                 val amt = MoneyMath.parseToMinor(amountText)
                 val rate = if (currency == "EGP") MoneyMath.QTY_SCALE else (MoneyMath.parseToScaled(rateText) ?: MoneyMath.QTY_SCALE)
-                if (acc == null || amt == null || amt <= 0L || description.isBlank()) {
-                    error = "يرجى استكمال الحساب والمبلغ والوصف"
-                } else if (isTransfer && (targetAccount == null || targetAccount?.id == acc.id)) {
-                    error = "اختر حساباً مستلماً مختلفاً"
+                if (amt == null || amt <= 0L || description.isBlank()) {
+                    error = "يرجى إدخال المبلغ والوصف"
+                } else if (isTransfer && (acc == null || targetAccount == null || targetAccount?.id == acc.id)) {
+                    error = "اختر حساباً محولاً وحساباً مستلماً مختلفاً"
                 } else {
                     onSave(
                         TransactionRecord(
@@ -743,8 +748,8 @@ fun TransactionEditorDialog(
                             scope = scope.name,
                             txType = txType.name,
                             category = category.ifBlank { txType.arabicLabel },
-                            accountId = acc.id,
-                            accountName = acc.name,
+                            accountId = acc?.id.orEmpty(),
+                            accountName = acc?.name ?: "الخزينة الرئيسية",
                             targetAccountId = if (isTransfer) targetAccount?.id else null,
                             targetAccountName = if (isTransfer) targetAccount?.name else null,
                             projectId = selectedProject?.id,
@@ -764,7 +769,6 @@ fun TransactionEditorDialog(
                 }
             }
             Button(
-                enabled = accounts.isNotEmpty(),
                 onClick = safeSave,
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple)
             ) { Text("حفظ القيد") }
