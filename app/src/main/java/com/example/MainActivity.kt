@@ -188,6 +188,7 @@ private object AppRoutes {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching { configureAppCheck(this, intent) }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -198,7 +199,6 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.navigationBarDividerColor = android.graphics.Color.TRANSPARENT
         }
-        runCatching { configureAppCheck(this, intent) }
 
         setContent {
             NationalLogisticsTheme(darkTheme = false) {
@@ -297,11 +297,15 @@ private fun AuthenticatedFinanceApp(
     }
     val viewModel: FinanceViewModel = viewModel(
         key = session.uid,
-        factory = remember(session.uid, repository) {
+        factory = remember(session.uid, repository, context) {
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return FinanceViewModel(repository, session.uid) as T
+                    return FinanceViewModel(
+                        repository = repository,
+                        currentUserId = session.uid,
+                        aiService = com.example.ai.AiFinancialAssistantService(context)
+                    ) as T
                 }
             }
         }

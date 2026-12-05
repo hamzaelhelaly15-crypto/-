@@ -1476,8 +1476,17 @@ class AssistantCommandEngine(
             (mentionsOnMe && !mentionsReceivable)
         val isQuery = !hasExplicitRecordVerb && !hasPayVerb && hasAnyWord(norm, QUERY_HINTS)
 
+        val hasDeleteVerb = DELETE_VERBS.any { hasWord(norm, it) }
+        val hasEditVerb = EDIT_VERBS.any { hasWord(norm, it) }
+        val hasPlanningCue = hasAnyWord(norm, listOf("رتب", "حلل", "تحليل", "اقترح", "خطه", "اولويه", "مخاطر", "تقييم", "قيم", "قارن", "اشرح", "فهمني"))
+        val hasAnalyticalOrHelpCue = hasPlanningCue ||
+            ANALYTICAL_HINTS.any { matchesArabicKeywordToken(norm, it) || (it.contains(' ') && norm.contains(it)) } ||
+            QUESTION_STARTERS.any { hasWord(norm, it) } ||
+            norm.endsWith("?") ||
+            norm.endsWith("؟")
+
         // Delete Transaction
-        if (DELETE_VERBS.any { hasWord(norm, it) } &&
+        if (hasDeleteVerb &&
             (norm.contains("معامله") || norm.contains("عمليه") || norm.contains("قيد") || txNumberMatch != null)
         ) {
             return ParsedAssistantCommand(
@@ -1490,7 +1499,7 @@ class AssistantCommandEngine(
         }
 
         // Edit Transaction
-        if (EDIT_VERBS.any { hasWord(norm, it) } &&
+        if (hasEditVerb &&
             (norm.contains("معامله") || norm.contains("عمليه") || norm.contains("قيد") || txNumberMatch != null)
         ) {
             val newAmt = extractAmountMinor(textWithoutTxNumber)
@@ -1503,6 +1512,15 @@ class AssistantCommandEngine(
                 targetTxNumber = txNumberMatch,
                 useLatestTx = useLatestTx,
                 newDescription = newDesc
+            )
+        }
+
+        // Open-ended, analytical, strategic, or app-help questions go to real Gemini (unless user explicitly issued a record/pay/delete/edit command)
+        if ((hasPlanningCue || (hasAnalyticalOrHelpCue && !hasPayVerb)) && !hasExplicitRecordVerb && !hasDeleteVerb && !hasEditVerb) {
+            return ParsedAssistantCommand(
+                kind = ParsedIntentKind.ANALYTICAL_OR_OPEN,
+                rawText = rawText,
+                normalizedText = norm
             )
         }
 
@@ -1593,10 +1611,16 @@ class AssistantCommandEngine(
             }
         }
 
-        // Report extraction
-        if (!hasExplicitRecordVerb &&
-            (norm.contains("تقرير") || norm.contains("كشف مالي") || (norm.contains("ملخص") && (norm.contains("فتره") || norm.contains("شهر") || norm.contains("اسبوع") || norm.contains("يوم") || norm.contains("سنه") || norm.contains("مالي"))))
-        ) {
+        // Report extraction (explicit report requests only)
+        val explicitReportCommand = hasAnyWord(norm, listOf("استخرج", "اعرض", "عرض", "هات", "اطبع", "صدر")) &&
+            (norm.contains("تقرير") || norm.contains("كشف مالي"))
+        val directReportPhrase = norm.contains("تقرير اليوم") ||
+            norm.contains("تقرير امس") ||
+            norm.contains("تقرير الشهر") ||
+            norm.contains("تقرير الاسبوع") ||
+            norm.contains("تقرير السنه") ||
+            norm.contains("كشف مالي")
+        if (!hasExplicitRecordVerb && (explicitReportCommand || directReportPhrase)) {
             val (start, end, label) = extractReportPeriod(arabicNormalizedNumbers, norm, nowMillis)
             return ParsedAssistantCommand(
                 kind = ParsedIntentKind.GENERATE_PERIOD_REPORT,
@@ -1629,7 +1653,7 @@ class AssistantCommandEngine(
         val mentionsCustomers = norm.contains("عملاء") || norm.contains("العملاء")
         val mentionsSuppliers = norm.contains("موردين") || norm.contains("الموردين")
         val mentionsContacts = norm.contains("الجهات") || norm.contains("حسابات العملاء")
-        if ((mentionsCustomers || mentionsSuppliers || mentionsContacts) && !hasExplicitRecordVerb) {
+        if ((mentionsCustomers || mentionsSuppliers || mentionsContacts) && !hasExplicitRecordVerb && hasAnyWord(norm, QUERY_HINTS)) {
             val filter = when {
                 mentionsCustomers && !mentionsSuppliers -> ContactType.CUSTOMER
                 mentionsSuppliers && !mentionsCustomers -> ContactType.SUPPLIER
@@ -1643,9 +1667,9 @@ class AssistantCommandEngine(
             )
         }
 
-        // Revenue & Expense totals query
-        val isGeneralQuery = !hasExplicitRecordVerb && (hasAnyWord(norm, QUERY_HINTS) || !CREATE_VERBS.any { hasWord(norm, it) })
-        if (isGeneralQuery && (norm.contains("ايرادات") || norm.contains("مصروفات") || norm.contains("مصاريف") || norm.contains("ارباح") || norm.contains("صافي الربح"))) {
+        // Explicit balance & totals queries (only when user actually asks for balances/totals, not general chat)
+        val isExplicitQueryCommand = !hasExplicitRecordVerb && hasAnyWord(norm, QUERY_HINTS)
+        if (isExplicitQueryCommand && (norm.contains("ايرادات") || norm.contains("مصروفات") || norm.contains("مصاريف") || norm.contains("ارباح") || norm.contains("صافي الربح"))) {
             return ParsedAssistantCommand(
                 kind = ParsedIntentKind.QUERY_INCOME_EXPENSE_TOTALS,
                 rawText = rawText,
@@ -1654,7 +1678,7 @@ class AssistantCommandEngine(
         }
 
         // Treasury balance query
-        if (isGeneralQuery && (norm.contains("رصيد") || norm.contains("خزينه") || norm.contains("خزنه") || norm.contains("سيوله") || norm.contains("معايا كام") || norm.contains("فلوس"))) {
+        if (isExplicitQueryCommand && (norm.contains("رصيد") || norm.contains("خزينه") || norm.contains("خزنه") || norm.contains("سيوله") || norm.contains("معايا كام") || norm.contains("فلوس"))) {
             return ParsedAssistantCommand(
                 kind = ParsedIntentKind.QUERY_TREASURY_BALANCE,
                 rawText = rawText,
@@ -2017,6 +2041,15 @@ class AssistantCommandEngine(
         private val LIABILITY_KEYWORDS = listOf("التزام", "التزامات", "دين", "ديون", "ديوني", "قسط", "اقساط", "شيك", "شيكات", "كمبياله", "كمبيالات", "مديونيه", "قرض", "قروض")
         private val EXPENSE_KEYWORDS = listOf("مصروف", "مصاريف", "صرفت", "صرف", "دفعت", "اشتريت", "تكلفه", "سداد مورد", "خارج", "خارجين", "خارجه", "خرج", "خرجت", "طالع", "طالعين", "منصرف")
         private val INCOME_KEYWORDS = listOf("ايراد", "ايرادات", "تحصيل", "قبضت", "حصلت", "استلمت", "مبيعات", "توريد", "دفعه وارده", "داخل", "داخلين", "داخله", "دخل", "دخلت", "وارد", "وارده", "جاي", "جايين")
-        private val ANALYTICAL_HINTS = listOf("لماذا", "كيف", "حلل", "تحليل", "اقترح", "توصيه", "نصيحه", "ماذا لو", "قارن", "اولويه", "هامش", "تكلفه الوجبه", "وصفه", "مخزون", "مشروع", "شركه مقابل", "الشخصي")
+        private val ANALYTICAL_HINTS = listOf(
+            "لماذا", "كيف", "حلل", "تحليل", "اقترح", "توصيه", "نصيحه", "ماذا لو",
+            "قارن", "اولويه", "هامش", "تكلفه الوجبه", "وصفه", "مخزون", "مشروع",
+            "شركه مقابل", "الشخصي", "ازاي", "إزاي", "ليه", "رتب", "خطه", "مخاطر",
+            "تقييم", "قيم", "اشرح", "فهمني", "ساعدني", "رايك", "فكره", "زر"
+        )
+        private val QUESTION_STARTERS = listOf(
+            "اين", "وين", "فين", "كيف", "ازاي", "لماذا", "ليه", "هل", "ممكن",
+            "ماذا", "ايه", "وش", "احكيلي", "قولي", "فهمني", "اشرح", "ساعدني", "قيم", "زر"
+        )
     }
 }

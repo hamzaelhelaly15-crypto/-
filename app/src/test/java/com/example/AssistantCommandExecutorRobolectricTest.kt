@@ -845,5 +845,34 @@ class AssistantCommandExecutorRobolectricTest {
         )
         assertFalse(alertsOnFresh.any { it.id == "low_cash" })
     }
+
+    @Test
+    fun `analytical followups and app help questions route to Gemini stream instead of static templates`() = runBlocking {
+        val promptsToVerify = listOf(
+            "أين هو الزر الموجود جوه المساعد الذكي",
+            "حلل السيولة والمخاطر",
+            "اقترح خطة تقليل المصروفات",
+            "رتّب أولوية سداد الديون",
+            "كيف أرفع ملف PDF؟"
+        )
+        val fakeAi = object : AiFinancialAssistantService() {
+            override suspend fun analyzeConversationalCommand(
+                userPrompt: String,
+                history: List<AiConversationTurn>,
+                financialContext: String
+            ): AiInteractiveIntentResult {
+                return AiInteractiveIntentResult(intentType = AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+            }
+        }
+        val interactiveEngine = AssistantCommandEngine(repo, fakeAi)
+        for (prompt in promptsToVerify) {
+            val outcome = interactiveEngine.processPrompt(
+                prompt = prompt,
+                pendingAction = null,
+                isOnline = true
+            )
+            assertTrue("Expected NeedsGeminiStream for: $prompt", outcome is AssistantExecutionOutcome.NeedsGeminiStream)
+        }
+    }
 }
 

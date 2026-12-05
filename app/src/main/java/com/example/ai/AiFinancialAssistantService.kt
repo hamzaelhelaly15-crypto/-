@@ -1,12 +1,15 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.core.MoneyMath
+import com.example.core.isFirebaseInitialized
 import com.example.data.model.ContactRecord
 import com.example.data.model.ContactType
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialScope
 import com.example.data.model.InventoryItem
+import com.example.data.model.PoEventRecord
 import com.example.data.model.RecipeRecord
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionStatus
@@ -17,17 +20,49 @@ import com.example.domain.DebtPriorityItem
 import com.example.domain.FinancialEngine
 import com.example.domain.ProjectFinancialSummary
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val AI_TAG = "AiFinancialAssistant"
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
 
 data class ParsedVoiceTransaction(
     val txType: String,
@@ -73,35 +108,111 @@ data class AiInteractiveIntentResult(
     val assistantMessage: String = ""
 )
 
-open class AiFinancialAssistantService {
-    private fun isFirebaseReady(): Boolean = runCatching {
-        com.google.firebase.FirebaseApp.getInstance()
-        true
+data class PoEventAiFilterOutcome(
+    val summary: String,
+    val alerts: String?,
+    val needsModification: Boolean
+)
+
+open class AiFinancialAssistantService(
+    private val appContext: Context? = null
+) {
+    private fun ensureFirebaseReady(): Boolean = runCatching {
+        val ctx = appContext?.applicationContext
+        if (ctx != null) {
+            isFirebaseInitialized(ctx)
+        } else {
+            FirebaseApp.getInstance()
+            true
+        }
     }.getOrDefault(false)
 
-    open fun isCloudAiAvailable(): Boolean = isFirebaseReady()
+    open fun isCloudAiAvailable(): Boolean = ensureFirebaseReady()
 
-    private val chatModel by lazy {
-        runCatching {
-            if (!isFirebaseReady()) return@lazy null
-            Firebase.ai.generativeModel(
-                modelName = "gemini-3.8-flash",
-                systemInstruction = content {
-                    text(
-                        """
-                        أنت "المساعد المالي التنفيذي الذكي" للمالك والمدير التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
-                        أنت ذكاء اصطناعي تفاعلي كامل تفهم العربية الفصحى واللهجة المصرية وتتابع سياق المحادثة عبر الرسائل المتتالية.
-                        قواعد صارمة:
-                        1. تفاعل بأسلوب طبيعي، ذكي، ومباشر مع المالك، وواصل السياق من الرسائل السابقة عند المتابعة أو الاستفسار.
-                        2. اعتمد فقط على البيانات المالية الفعلية المرفقة في السياق (المقروءة مباشرة من قاعدة البيانات). إذا كانت السجلات فارغة أو ينقصها بيان، صرّح بذلك بوضوح واطلب استكمال المعلومة الناقصة.
-                        3. لا تخترع أبداً أي أرصدة أو معاملات أو أسعار صرف أو أرقام غير موجودة في السجلات.
-                        4. اشرح طريقة احتساب الأرقام، وميّز بوضوح بين (الحقائق المسجلة) و(التقديرات والتوصيات الاستشارية).
-                        5. لا تدّعِ أبداً تنفيذ أي عملية حفظ أو تعديل أو حذف أو تحويل من تلقاء نفسك؛ جميع التعديلات المالية تُعرض كبطاقة تأكيد صريحة للمالك قبل حفظها.
-                        """.trimIndent()
-                    )
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase(Locale.ROOT)
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(AI_TAG, "Primary model ($PRIMARY_MODEL_NAME) timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back to $FALLBACK_MODEL_NAME", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(AI_TAG, "Primary model ($PRIMARY_MODEL_NAME) hit transient error; falling back to $FALLBACK_MODEL_NAME", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    private fun chatSystemInstructionContent(): Content = content {
+        text(
+            """
+            أنت "المدير المالي التنفيذي الذكي" (مدعوم بنموذج Gemini) للمؤسس والرئيس التنفيذي لـ "الشركة الوطنية اللوجستية لتوريد المواد الغذائية والتغذية المدرسية وتصدير الحاصلات".
+            أنت مساعد ذكاء اصطناعي طبيعي وتفاعلي بالكامل مثل Gemini: تفهم العربية الفصحى واللهجة المصرية والإنجليزية، وتتحاور بمرونة وذكاء عبر المحادثة المتصلة وتجيب عن الأسئلة المالية والإدارية والتشغيلية وأسئلة استخدام التطبيق.
+
+            خريطة أزرار وشاشات التطبيق لمساعدة المالك عند أي سؤال عن أماكن الأزرار أو طريقة العمل:
+            - شاشة المساعد الذكي (الشاشة الحالية):
+              • زر مشبك الورق (📎) يسار حقل الكتابة (وكذلك البطاقة الذهبية «اضغط هنا لرفع أو سحب أي ملف تقرير»): لرفع وتحليل أي ملف PDF أو Excel أو Word أو صورة أو نص فوراً، واستخراج البنود وحساب (ليا / عليا / واخد) ثم حفظه في كشوف التسوية أو ترحيله لحساب.
+              • زر الميكروفون (🎙️): للإملاء الصوتي المباشر بالعربية لتسجيل المعاملات أو طرح الأسئلة.
+              • زر الإرسال (السهم): لإرسال الرسالة أو تحليل الملف المرفق.
+              • أزرار الشريط العلوي للمساعد: زر السماعة لتفعيل/إيقاف النطق الصوتي، وزر المسح لمسح المحادثة.
+              • بطاقات التنفيذ السريع واختصارات المتابعة أعلى حقل الإدخال.
+            - الشريط السفلي للتطبيق:
+              • الرئيسية: الملخص السريع، المايك الذكي، ورفع ملف تقرير سريع.
+              • المعاملات: سجل الحركات اليومية والبحث والفلاتر وإضافة معاملة.
+              • الالتزامات: الديون والأقساط والشيكات وخطة الأولويات والسداد.
+              • التكاليف (Cost Control Pro): وصفات الوجبات والإنتاج والهالك وعقود الإعاشة والتصدير.
+              • الأقسام: أموالي الشخصية، الشركة اللوجستية، الخزينة والبنوك، العملاء والموردون، المشروعات والعقود، التقارير المالية (وتحتها قسم «تسوية وطباعة كشف لنا وعلينا» وتصدير PDF/Excel)، التنبيهات المالية، أوامر الشراء والفعاليات (PO & Events Hub)، الإعدادات والمزامنة، ومعالج الجرد.
+
+            قواعد الدقة المحاسبية الصارمة:
+            1. تحاور بشكل طبيعي ومفيد ومباشر — لا تكرر قوالب محفوظة، وأجب عن سؤال المالك تحديداً.
+            2. عند ذكر أرصدة أو معاملات أو ديون خاصة بالمستخدم، اعتمد حصراً على "ملخص الوضع المالي الفعلي" المرفق في الرسالة (المقروء من قاعدة البيانات). لا تخترع أرقاماً أو معاملات غير موجودة.
+            3. إذا كانت قاعدة البيانات فارغة (0.00 ج.م)، وضّح ذلك بلطف وساعد المالك في خطوته التالية (مثل إرفاق كشف PDF عبر زر 📎 أو تسجيل أول معاملة).
+            4. ميّز بوضوح بين (الحقائق المسجلة) و(التوصيات أو التقديرات الاستشارية).
+            5. لا تدّعِ تنفيذ حفظ أو تعديل أو حذف مالي مباشرة؛ أوامر القيد والتعديل تمر عبر بطاقة تأكيد صريحة يعتمدها المالك.
+            """.trimIndent()
+        )
+    }
+
+    private fun buildChatModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
                 }
-            )
-        }.getOrNull()
+            },
+            systemInstruction = chatSystemInstructionContent()
+        )
+
+    private val primaryChatModel by lazy {
+        buildChatModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+
+    private val fallbackChatModel by lazy {
+        buildChatModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
     }
 
     private val txExtractionSchema = Schema.obj(
@@ -132,6 +243,27 @@ open class AiFinancialAssistantService {
         ),
         optionalProperties = listOf("projectHint", "accountHint")
     )
+
+    private fun buildTxExtractionModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = txExtractionSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
+    private val primaryExtractionModel by lazy {
+        buildTxExtractionModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+
+    private val fallbackExtractionModel by lazy {
+        buildTxExtractionModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
+    }
 
     private val interactiveIntentSchema = Schema.obj(
         properties = mapOf(
@@ -193,30 +325,19 @@ open class AiFinancialAssistantService {
         )
     )
 
-    private val extractionModel by lazy {
-        runCatching {
-            if (!isFirebaseReady()) return@lazy null
-            Firebase.ai.generativeModel(
-                modelName = "gemini-3.8-flash",
-                generationConfig = generationConfig {
-                    responseMimeType = "application/json"
-                    responseSchema = txExtractionSchema
+    // Fast latency-sensitive intent classifier: gemini-3.5-flash-lite with ThinkingLevel.MINIMAL
+    private val fastInteractiveRoutingModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = interactiveIntentSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
                 }
-            )
-        }.getOrNull()
-    }
-
-    private val interactiveRoutingModel by lazy {
-        runCatching {
-            if (!isFirebaseReady()) return@lazy null
-            Firebase.ai.generativeModel(
-                modelName = "gemini-3.8-flash",
-                generationConfig = generationConfig {
-                    responseMimeType = "application/json"
-                    responseSchema = interactiveIntentSchema
-                }
-            )
-        }.getOrNull()
+            }
+        )
     }
 
     private val reportAnalysisSchema = Schema.obj(
@@ -265,37 +386,79 @@ open class AiFinancialAssistantService {
         )
     )
 
-    private val reportAnalysisModel by lazy {
-        runCatching {
-            if (!isFirebaseReady()) return@lazy null
-            Firebase.ai.generativeModel(
-                modelName = "gemini-3.8-flash",
-                generationConfig = generationConfig {
-                    responseMimeType = "application/json"
-                    responseSchema = reportAnalysisSchema
-                },
-                systemInstruction = content {
-                    text(
-                        """
-                        أنت محلل تقارير ومراجعات مالية محترف للمالك والمدير التنفيذي.
-                        مهمتك قراءة أي ملف أو تقرير بأي صيغة أو أسلوب كتابة (مثل: "فلان ادى فلان كذا"، جداول، كشوف عمولات ومسحوبات، رسائل، فواتير، صور أو PDF).
-                        قواعد صارمة جداً للدقة المحاسبية:
-                        1. استخرج البنود التفصيلية الفعلية فقط دون اختراع أرقام ودون تكرار الجمع أبداً:
-                           - تجاهل فقرات "الملخص التنفيذي" وصفوف "الإجمالي / المجموع / صافي الحساب / الخلاصة والفرق" و"التوصيات المحاسبية / اعتماد الإدارة" حتى لا يتكرر احتساب المبالغ مرتين.
-                           - إذا احتوى التقرير على قسم "كشف العمولات المستحقة / المستحقات لنا"، صنّف كل بند فردي تحته كـ FOR_ME.
-                           - إذا احتوى على قسم "كشف المسحوبات والسلف والمصروفات المخصومة"، صنّف كل بند فردي تحته كـ ON_ME، والتقط القيمة النهائية الفعلية للبند (وليس أرقاماً توضيحية داخل الأقواس مثل "من أصل عهدة 20,000").
-                           - إذا ذكر التقرير قسماً بعنوان "حساب مستقل" أو نصّ صراحةً على "استبعاد هذا المبلغ من كشف المسحوبات أعلاه" (مثل حساب عمولة الكانتين الألمانية المستقل 5,000 ج.م)، فلا تُدرجه ضمن خصومات ON_ME في التسوية الحالية ولا تجمع قيمته في الإجماليات، بل اذكره بوضوح في executiveSummaryAr وأضفه في missingOrUnclearLines مسبوقاً بعبارة "حساب مستقل (مستبعد من الخصم): ...".
-                        2. حدد موقف المالك لكل بند بدقة:
-                           - FOR_ME: مال للمالك عند غيره (لي / مستحق لي / عمولة مستحقة).
-                           - ON_ME: مسحوبات أو سلف أو التزام مخصوم على المالك (عليّ / مخصوم).
-                           - TAKEN: مبلغ قبضه أو استلمه المالك بالفعل (واخد / قبضت / استلمت).
-                           - THIRD_PARTY: حركة بين طرفين آخرين غير المالك مباشرة.
-                        3. أضف أي سطر يفتقد رقماً أو غير واضح داخل missingOrUnclearLines ولا تخمّن رقمه.
-                        """.trimIndent()
-                    )
+    private fun reportAnalysisSystemInstructionContent(): Content = content {
+        text(
+            """
+            أنت محلل تقارير ومراجعات مالية محترف للمالك والمدير التنفيذي.
+            مهمتك قراءة أي ملف أو تقرير بأي صيغة أو أسلوب كتابة (مثل: "فلان ادى فلان كذا"، جداول، كشوف عمولات ومسحوبات، رسائل، فواتير، صور أو PDF).
+            قواعد صارمة جداً للدقة المحاسبية:
+            1. استخرج البنود التفصيلية الفعلية فقط دون اختراع أرقام ودون تكرار الجمع أبداً:
+               - تجاهل فقرات "الملخص التنفيذي" وصفوف "الإجمالي / المجموع / صافي الحساب / الخلاصة والفرق" و"التوصيات المحاسبية / اعتماد الإدارة" حتى لا يتكرر احتساب المبالغ مرتين.
+               - إذا احتوى التقرير على قسم "كشف العمولات المستحقة / المستحقات لنا"، صنّف كل بند فردي تحته كـ FOR_ME.
+               - إذا احتوى على قسم "كشف المسحوبات والسلف والمصروفات المخصومة"، صنّف كل بند فردي تحته كـ ON_ME، والتقط القيمة النهائية الفعلية للبند (وليس أرقاماً توضيحية داخل الأقواس مثل "من أصل عهدة 20,000").
+               - إذا ذكر التقرير قسماً بعنوان "حساب مستقل" أو نصّ صراحةً على "استبعاد هذا المبلغ من كشف المسحوبات أعلاه" (مثل حساب عمولة الكانتين الألمانية المستقل 5,000 ج.م)، فلا تُدرجه ضمن خصومات ON_ME في التسوية الحالية ولا تجمع قيمته في الإجماليات، بل اذكره بوضوح في executiveSummaryAr وأضفه في missingOrUnclearLines مسبوقاً بعبارة "حساب مستقل (مستبعد من الخصم): ...".
+            2. حدد موقف المالك لكل بند بدقة:
+               - FOR_ME: مال للمالك عند غيره (لي / مستحق لي / عمولة مستحقة).
+               - ON_ME: مسحوبات أو سلف أو التزام مخصوم على المالك (عليّ / مخصوم).
+               - TAKEN: مبلغ قبضه أو استلمه المالك بالفعل (واخد / قبضت / استلمت).
+               - THIRD_PARTY: حركة بين طرفين آخرين غير المالك مباشرة.
+            3. أضف أي سطر يفتقد رقماً أو غير واضح داخل missingOrUnclearLines ولا تخمّن رقمه.
+            """.trimIndent()
+        )
+    }
+
+    private fun buildReportAnalysisModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = reportAnalysisSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
                 }
+            },
+            systemInstruction = reportAnalysisSystemInstructionContent()
+        )
+
+    private val primaryReportAnalysisModel by lazy {
+        buildReportAnalysisModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+
+    private val fallbackReportAnalysisModel by lazy {
+        buildReportAnalysisModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
+    }
+
+    private val poFilterSchema = Schema.obj(
+        properties = mapOf(
+            "summary" to Schema.string(description = "ملخص مفلتر واضح للمدير المالي"),
+            "alerts" to Schema.string(description = "تنبيهات أو ملاحظات إن وجدت"),
+            "decision" to Schema.enumeration(
+                values = listOf("APPROVED", "NEEDS_MODIFICATION"),
+                description = "القرار المقترح"
             )
-        }.getOrNull()
+        )
+    )
+
+    private fun buildPoFilterModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = poFilterSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
+    private val primaryPoFilterModel by lazy {
+        buildPoFilterModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+
+    private val fallbackPoFilterModel by lazy {
+        buildPoFilterModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
     }
 
     fun buildLiveFinancialContext(snapshot: LiveFinancialSnapshot): String = buildLiveFinancialContext(
@@ -380,6 +543,16 @@ open class AiFinancialAssistantService {
         financialContext: String,
         history: List<AiConversationTurn> = emptyList()
     ): Flow<String> = flow {
+        if (!ensureFirebaseReady()) {
+            emit(
+                buildString {
+                    appendLine("الوضع المحلي يعمل الآن لتعذر تهيئة خدمة Gemini السحابية على هذا الجهاز.")
+                    appendLine("الأوامر المباشرة (تسجيل معاملة، التزام، تقرير، أو استيراد ملف نصي/CSV/Excel) تعمل محلياً بدون إنترنت.")
+                }.trim()
+            )
+            return@flow
+        }
+
         val chatHistory: List<Content> = history
             .filter { it.text.isNotBlank() }
             .takeLast(14)
@@ -396,36 +569,28 @@ open class AiFinancialAssistantService {
             $question
         """.trimIndent()
 
-        val model = chatModel
-        if (model == null) {
-            emit(
-                buildString {
-                    appendLine("تم تشغيل المساعد المالي في الوضع المحلي الآمن (خدمة Gemini السحابية غير مهيأة في هذه النسخة).")
-                    appendLine("يمكنك تنفيذ جميع العمليات والحفظ الفوري محلياً بدون إنترنت باستخدام الأوامر المباشرة مثل:")
-                    appendLine("• «تسجيل 2250 داخلين من الألمانية لصالح شريف جبر»")
-                    appendLine("• «سجّل مصروف 500 جنيه نقل بضاعة»")
-                    appendLine("• «سجّل التزام مالي 2000 جنيه لمورد التوريدات»")
-                    appendLine("• «اعرض رصيد الخزينة» أو «استخرج تقريراً مالياً»")
-                    appendLine()
-                    append(financialContext.take(900))
-                }.trim()
-            )
-            return@flow
+        val fullText = try {
+            runWithFallback(primaryChatModel, fallbackChatModel) { model ->
+                val acc = StringBuilder()
+                val chat = model.startChat(history = chatHistory)
+                chat.sendMessageStream(prompt).collect { chunk ->
+                    val part = chunk.text.orEmpty()
+                    if (part.isNotEmpty()) {
+                        acc.append(part)
+                        emit(acc.toString())
+                    }
+                }
+                acc.toString()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "Gemini streaming chat failed", e)
+            throw e
         }
 
-        val acc = StringBuilder()
-        withTimeout(60_000L) {
-            val chat = model.startChat(history = chatHistory)
-            chat.sendMessageStream(prompt).collect { chunk ->
-                val part = chunk.text.orEmpty()
-                if (part.isNotEmpty()) {
-                    acc.append(part)
-                    emit(acc.toString())
-                }
-            }
-        }
-        if (acc.isBlank()) {
-            throw IllegalStateException("لم يُرجع المساعد الذكي استجابة نصية.")
+        if (fullText.isBlank()) {
+            throw IllegalStateException("لم يُرجع نموذج Gemini استجابة نصية.")
         }
     }
 
@@ -434,7 +599,10 @@ open class AiFinancialAssistantService {
         history: List<AiConversationTurn>,
         financialContext: String
     ): AiInteractiveIntentResult {
-        val model = interactiveRoutingModel ?: return AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+        if (!ensureFirebaseReady()) {
+            return AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+        }
+
         val recentTurnsText = history
             .takeLast(6)
             .joinToString("\n") { turn ->
@@ -443,30 +611,36 @@ open class AiFinancialAssistantService {
             }
             .ifBlank { "بداية محادثة جديدة." }
 
+        val prompt = """
+            أنت محلل النوايا التفاعلي لتطبيق محاسبي عربي حقيقي.
+            حدّد نية المالك من الرسالة التالية مع مراعاة سياق المحادثة والحقائق الفعلية فقط:
+            - إذا كانت تحية، سؤالاً استشارياً، استفساراً عن أزرار التطبيق أو مكان وظيفة، تحليلاً، أو متابعة لموضوع: اختر CHAT_OR_ANALYSIS.
+            - إذا أراد تسجيل إيراد أو مصروف أو تحصيل أو سداد مورد أو تحويل: اختر CREATE_TRANSACTION واستخرج الحقول بدقة (لا تخترع مبلغاً غير مذكور).
+            - إذا أراد تسجيل دين أو التزام أو قسط أو شيك أو كمبيالة: اختر CREATE_LIABILITY.
+            - إذا أراد سداد دين أو قسط قائم: اختر PAY_LIABILITY.
+            - إذا أراد تعديل أو حذف معاملة: اختر EDIT_TRANSACTION أو DELETE_TRANSACTION.
+
+            سياق المحادثة الأخير:
+            $recentTurnsText
+
+            ملخص قاعدة البيانات الحالي:
+            ${financialContext.take(1800)}
+
+            رسالة المالك الحالية:
+            "$userPrompt"
+        """.trimIndent()
+
         return try {
-            val response = withTimeout(30_000L) {
-                model.generateContent(
-                    """
-                    أنت محلل النوايا التفاعلي لتطبيق محاسبي عربي حقيقي.
-                    حدّد نية المالك من الرسالة التالية مع مراعاة سياق المحادثة والحقائق الفعلية فقط:
-                    - إذا كانت تحية، سؤالاً استشارياً، استفساراً مالياً تحليلياً، أو متابعة لموضوع: اختر CHAT_OR_ANALYSIS.
-                    - إذا أراد تسجيل إيراد أو مصروف أو تحصيل أو سداد مورد أو تحويل: اختر CREATE_TRANSACTION واستخرج الحقول بدقة (لا تخترع مبلغاً غير مذكور).
-                    - إذا أراد تسجيل دين أو التزام أو قسط أو شيك أو كمبيالة: اختر CREATE_LIABILITY.
-                    - إذا أراد سداد دين أو قسط قائم: اختر PAY_LIABILITY.
-                    - إذا أراد تعديل أو حذف معاملة: اختر EDIT_TRANSACTION أو DELETE_TRANSACTION.
-
-                    سياق المحادثة الأخير:
-                    $recentTurnsText
-
-                    ملخص قاعدة البيانات الحالي:
-                    ${financialContext.take(1800)}
-
-                    رسالة المالك الحالية:
-                    "$userPrompt"
-                    """.trimIndent()
-                )
+            val rawJson = withTimeout(PRIMARY_TIMEOUT_MS) {
+                val acc = StringBuilder()
+                fastInteractiveRoutingModel.generateContentStream(prompt).collect { chunk ->
+                    acc.append(chunk.text.orEmpty())
+                }
+                acc.toString()
             }
-            val rawJson = response.text ?: return AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+            if (rawJson.isBlank()) {
+                return AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
+            }
             val obj = JSONObject(rawJson)
             val intentType = runCatching {
                 AiInteractiveIntentType.valueOf(obj.optString("intentType", "CHAT_OR_ANALYSIS"))
@@ -497,30 +671,35 @@ open class AiFinancialAssistantService {
                 assistantMessage = obj.optString("assistantMessage", "").trim()
             )
         } catch (e: TimeoutCancellationException) {
-            Log.w("AiAssistant", "Interactive intent analysis timed out; falling back to streaming chat", e)
+            Log.w(AI_TAG, "Interactive intent analysis timed out; streaming full Gemini chat instead", e)
             AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("AiAssistant", "Interactive intent analysis unavailable; falling back to streaming chat", e)
+            Log.w(AI_TAG, "Interactive intent analysis fell back to streaming chat", e)
             AiInteractiveIntentResult(AiInteractiveIntentType.CHAT_OR_ANALYSIS)
         }
     }
 
     suspend fun parseVoiceOrTextTransaction(spokenText: String): ParsedVoiceTransaction {
-        val model = extractionModel
-            ?: throw IllegalStateException("التحليل السحابي غير مفعّل في الوضع المحلي؛ اكتب الأمر مباشرة مثل: «تسجيل 2250 داخلين...» أو «سجل مصروف 250 جنيه».")
+        if (!ensureFirebaseReady()) {
+            throw IllegalStateException("التحليل السحابي غير مهيأ على هذا الجهاز؛ اكتب الأمر مباشرة مثل: «تسجيل 2250 داخلين...» أو «سجل مصروف 250 جنيه».")
+        }
+        val prompt = """
+            استخرج بيانات المعاملة المالية من النص العربي التالي بدقة:
+            "$spokenText"
+            إذا لم يُذكر الحساب الشخصي بوضوح فاعتبر النطاق COMPANY. وإذا لم تُذكر العملة فاعتبرها EGP.
+        """.trimIndent()
+
         return try {
-            val response = withTimeout(45_000L) {
-                model.generateContent(
-                    """
-                    استخرج بيانات المعاملة المالية من النص العربي التالي بدقة:
-                    "$spokenText"
-                    إذا لم يُذكر الحساب الشخصي بوضوح فاعتبر النطاق COMPANY. وإذا لم تُذكر العملة فاعتبرها EGP.
-                    """.trimIndent()
-                )
+            val rawJson = runWithFallback(primaryExtractionModel, fallbackExtractionModel) { model ->
+                val acc = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    acc.append(chunk.text.orEmpty())
+                }
+                acc.toString()
             }
-            val rawJson = response.text ?: throw IllegalStateException("فشل استخراج بيانات المعاملة.")
+            if (rawJson.isBlank()) throw IllegalStateException("فشل استخراج بيانات المعاملة.")
             val obj = JSONObject(rawJson)
             val amountBd = obj.optDouble("amount", 0.0)
             val amountMinor = MoneyMath.parseToMinor(amountBd.toString()) ?: 0L
@@ -536,11 +715,54 @@ open class AiFinancialAssistantService {
                 accountHint = obj.optString("accountHint").takeIf { it.isNotBlank() && it != "null" }
             )
         } catch (e: TimeoutCancellationException) {
-            Log.e("AiAssistant", "Transaction extraction timeout", e)
+            Log.e(AI_TAG, "Transaction extraction timeout", e)
             throw e
         } catch (e: CancellationException) {
             throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "Transaction extraction failed", e)
+            throw e
         }
+    }
+
+    suspend fun filterPoEvent(item: PoEventRecord): PoEventAiFilterOutcome {
+        if (!ensureFirebaseReady()) {
+            throw IllegalStateException("خدمة Gemini السحابية غير متوفرة حالياً.")
+        }
+        val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(item.executionDate))
+        val prompt = """
+            قم بمراجعة وفلترة أمر الشراء / الطلب / الفعالية المالية التالية لصالح شركة الوطنية اللوجستية لتوريد المواد الغذائية:
+            - العنوان: ${item.title}
+            - النوع: ${item.type.arabicLabel}
+            - الجهة/المورد/العميل: ${item.entityName}
+            - مركز التكلفة: ${item.costCenter.arabicLabel}
+            - المبلغ الإجمالي: ${item.totalAmount} ${item.currency}
+            - وصف الأصناف والكميات: ${item.itemsDescription}
+            - تاريخ التنفيذ: $dateStr
+
+            المطلوب:
+            تحقق من اكتمال البيانات، واكشف أي شذوذ أو نقص أو مخاطر، واعطنا ملخصاً مفلترًا واضحًا للمدير المالي، وأي تنبيهات، والقرار المقترح (APPROVED أو NEEDS_MODIFICATION).
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryPoFilterModel, fallbackPoFilterModel) { model ->
+            val acc = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                acc.append(chunk.text.orEmpty())
+            }
+            acc.toString()
+        }
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("لم يُرجع المساعد الذكي نتيجة فلترة.")
+        }
+        val json = JSONObject(rawJson)
+        val summary = json.optString("summary", "تمت مراجعة البند بنجاح عبر المساعد الذكي.")
+        val alerts = json.optString("alerts", "").takeIf { it.isNotBlank() && it != "null" }
+        val decisionStr = json.optString("decision", "APPROVED")
+        return PoEventAiFilterOutcome(
+            summary = summary,
+            alerts = alerts,
+            needsModification = decisionStr.equals("NEEDS_MODIFICATION", ignoreCase = true)
+        )
     }
 
     open suspend fun analyzeAttachedReport(
@@ -580,8 +802,7 @@ open class AiFinancialAssistantService {
             text(promptText)
         }
 
-        val model = reportAnalysisModel
-        if (model == null) {
+        if (!ensureFirebaseReady()) {
             val extracted = file.extractedText
             if (!extracted.isNullOrBlank()) {
                 return ReportAnalyzerEngine.parseTextReportOffline(
@@ -594,11 +815,24 @@ open class AiFinancialAssistantService {
             throw IllegalStateException("تحليل الصور وملفات PDF يتطلب تفعيل Firebase السحابي؛ الملفات النصية وجداول CSV/Excel تعمل محلياً دون إنترنت.")
         }
 
-        val response = withTimeout(60_000L) {
-            model.generateContent(inputContent)
+        val rawJson = try {
+            runWithFallback(primaryReportAnalysisModel, fallbackReportAnalysisModel) { model ->
+                val acc = StringBuilder()
+                model.generateContentStream(inputContent).collect { chunk ->
+                    acc.append(chunk.text.orEmpty())
+                }
+                acc.toString()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "Gemini report analysis failed for ${file.displayName}", e)
+            throw e
         }
 
-        val rawJson = response.text ?: throw IllegalStateException("لم يُرجع الذكاء الاصطناعي نتيجة تحليل للتقرير.")
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("لم يُرجع الذكاء الاصطناعي نتيجة تحليل للتقرير.")
+        }
         val root = JSONObject(rawJson)
 
         val summaryAr = root.optString("executiveSummaryAr", "").trim()

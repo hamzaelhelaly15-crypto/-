@@ -44,10 +44,6 @@ import com.example.data.model.PoEventType
 import com.example.data.model.PoEventStatus
 import com.example.data.model.CostCenter
 import com.example.data.model.SettlementStatementRecord
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
 import com.example.data.repository.FinancialRepository
 import com.example.data.sync.SyncStatusSummary
 import com.example.domain.BackupExportService
@@ -527,38 +523,8 @@ class FinanceViewModel(
             }
 
             try {
-                val model = Firebase.ai.generativeModel("gemini-3.8-flash")
-                val prompt = """
-                قم بمراجعة وفلترة أمر الشراء / الطلب / الفعالية المالية التالية لصالح شركة الوطنية اللوجستية لتوريد المواد الغذائية:
-                - العنوان: ${authorizedItem.title}
-                - النوع: ${authorizedItem.type.arabicLabel}
-                - الجهة/المورد/العميل: ${authorizedItem.entityName}
-                - مركز التكلفة: ${authorizedItem.costCenter.arabicLabel}
-                - المبلغ الإجمالي: ${authorizedItem.totalAmount} ${authorizedItem.currency}
-                - وصف الأصناف والكميات: ${authorizedItem.itemsDescription}
-                - تاريخ التنفيذ: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(authorizedItem.executionDate))}
-                
-                المطلوب:
-                تحقق من اكتمال البيانات، واكشف أي شذوذ أو نقص أو مخاطر، واعطنا:
-                1. ملخص مفلتر واضح للمدير المالي.
-                2. تنبيهات أو ملاحظات إن وجدت.
-                3. قرار مقترح (APPROVED إذا كان سليماً، أو NEEDS_MODIFICATION إذا كان بحاجة لتعديل).
-                أجب بتنسيق JSON حصراً يحتوي على المفاتيح التالية:
-                {
-                  "summary": "...",
-                  "alerts": "...",
-                  "decision": "APPROVED" أو "NEEDS_MODIFICATION"
-                }
-                """.trimIndent()
-
-                val response = withTimeout(45_000L) { model.generateContent(prompt) }
-                val text = response.text.orEmpty().trim()
-                val jsonStr = if (text.startsWith("```json")) text.substringAfter("```json").substringBefore("```").trim() else text
-                val json = JSONObject(jsonStr)
-                val summary = json.optString("summary", "تمت مراجعة البند بنجاح عبر المساعد الذكي.")
-                val alerts = json.optString("alerts", "لا توجد تنبيهات جوهرية.")
-                val decisionStr = json.optString("decision", "APPROVED")
-                val finalStatus = if (decisionStr.equals("NEEDS_MODIFICATION", ignoreCase = true)) {
+                val aiOutcome = aiService.filterPoEvent(authorizedItem)
+                val finalStatus = if (aiOutcome.needsModification) {
                     PoEventStatus.NEEDS_MODIFICATION
                 } else {
                     PoEventStatus.APPROVED
@@ -566,8 +532,8 @@ class FinanceViewModel(
 
                 val finalItem = authorizedItem.copy(
                     status = finalStatus,
-                    aiFilterSummary = summary,
-                    aiAlerts = alerts,
+                    aiFilterSummary = aiOutcome.summary,
+                    aiAlerts = aiOutcome.alerts ?: "لا توجد تنبيهات جوهرية.",
                     cfoDecision = if (finalStatus == PoEventStatus.APPROVED) "اعتماد آلي بعد مراجعة الذكاء الاصطناعي" else "مطلوب تعديل بناءً على التنبيهات"
                 )
                 repository.upsertPoEvent(finalItem)
@@ -578,7 +544,7 @@ class FinanceViewModel(
                 Log.e("FinanceViewModel", "AI Filter failed", e)
                 val fallbackItem = authorizedItem.copy(
                     status = PoEventStatus.APPROVED,
-                    aiFilterSummary = "تم الاعتماد المباشر لتعذر الاتصال بخدمة الذكاء الاصطناعي.",
+                    aiFilterSummary = "تم الاعتماد المباشر لتعذر الاتصال بخدمة الذكاء الاصطناعي (${e.localizedMessage ?: "خطأ مؤقت"}).",
                     aiAlerts = null,
                     cfoDecision = "اعتماد مباشر"
                 )
@@ -1041,12 +1007,12 @@ class FinanceViewModel(
                 appendAssistantReply(summaryReply, speakReply)
             } catch (e: TimeoutCancellationException) {
                 Log.e("FinanceVM", "Report analysis timed out", e)
-                _aiError.value = "انتهت مهلة تحليل التقرير المرفق. حاول مجدداً أو قسّم التقرير الكبير."
+                _aiError.value = "انتهت مهلة تحليل التقرير المرفق (${file.displayName}). حاول مجدداً أو قسّم التقرير الكبير."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("FinanceVM", "Report analysis failed", e)
-                _aiError.value = e.localizedMessage ?: "تعذر تحليل التقرير المرفق."
+                _aiError.value = "تعذر تحليل التقرير (${file.displayName}): ${e.localizedMessage ?: "خطأ غير متوقع"}"
             } finally {
                 _isAiBusy.value = false
             }

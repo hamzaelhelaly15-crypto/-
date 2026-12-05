@@ -318,9 +318,10 @@ fun AiAssistantScreen(
         }
     }
 
-    LaunchedEffect(messages.size, pendingAction, streamingText, activeReportAnalysis) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
+    LaunchedEffect(messages.size, pendingAction, streamingText, activeReportAnalysis, aiError, isBusy) {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) {
+            listState.animateScrollToItem(total - 1)
         }
     }
 
@@ -629,7 +630,11 @@ fun AiAssistantScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "ذكاء اصطناعي تفاعلي (Gemini) • متصل بقاعدة البيانات الفعلية",
+                                text = if (syncStatus.isOnline) {
+                                    "متصل بـ Gemini التفاعلي • محادثة وتحليل PDF/صور"
+                                } else {
+                                    "وضع محلي سريع • يقرأ الأوامر والنصوص والجداول"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NeonTextSecondary,
                                 maxLines = 1,
